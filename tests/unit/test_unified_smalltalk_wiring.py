@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 for pkg in ("apps/api", "packages/domain", "packages/contracts", "packages/policies", "packages/providers", "packages/persona"):
@@ -80,8 +81,19 @@ class TestSmalltalkWiring(unittest.TestCase):
         self.assertIn(data["reply_content"], GREETING_REPLIES)
 
     def test_capability_question_gets_capability_answer(self) -> None:
-        data = self._post("شو فيك تساعدني")
+        with patch.dict(os.environ, {"MODEL_PROVIDER": "mock", "TELEGRAM_BOT_TOKEN": "", "TELEGRAM_WEBHOOK_SECRET": ""}):
+            data = self._post("شو فيك تساعدني")
         self.assertEqual(data["reply_content"], CAPABILITY_ANSWER)
+        self.assertIn("تيليغرام والرسائل الصوتية عليه مو مفعّلين", data["reply_content"])
+        self.assertIn("دردشة النموذج الحقيقي مو مفعّلة", data["reply_content"])
+
+    def test_configured_capabilities_do_not_claim_live_verification(self) -> None:
+        with patch.dict(os.environ, {"MODEL_PROVIDER": "gemini", "GEMINI_API_KEY": "dummy",
+                                     "TELEGRAM_BOT_TOKEN": "dummy", "TELEGRAM_WEBHOOK_SECRET": "dummy"}):
+            text = self._post("شو فيك تساعدني")["reply_content"]
+        self.assertIn("لازم تربط محادثتك", text)
+        self.assertIn("مهيّأة بمزوّد خارجي", text)
+        self.assertNotIn("مو مفعّلة", text)
 
     def test_real_question_does_not_hit_smalltalk(self) -> None:
         data = self._post("شو سعر الذهب اليوم؟")

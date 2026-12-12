@@ -13,18 +13,23 @@ CAPABILITY_RE = re.compile(
     r"شو\s+بتساعدني|بشو\s+بتساعدني|كيف\s+بتساعدني|شو\s+ممكن\s+تساعدني\s*(?:فيه|بي)?|what\s+can\s+you\s+do|your\s+capabilities)"
     r"[!.؟? ]*$", re.I)
 
-# Every line below names a capability verified in the unified test release
-# (reminders, notes, daily brief, keyless helpers, Telegram voice-in, one
-# cross-channel conversation). Nothing aspirational: no document or image
-# generation, no general web search, no file/video reading.
-CAPABILITY_ANSWER = (
-    "أنا مساعدك، وهي شو بقدر ساعدك فيه هلق:\n"
-    "• بذكّرك بمواعيدك ومهامك، وبحفظ ملاحظاتك وأطلعها وقت ما بدك\n"
-    "• ملخّص يومي بوقت يلي بتحدده: طقس وصلاة وأسعار ومناسبات\n"
-    "• بجاوبك عن الطقس وأوقات الصلاة وأسعار العملات ومعلومات من ويكيبيديا\n"
-    "• بفهم رسايلك الصوتية على تيليغرام وبجاوب عليها\n"
-    "• بنحكي عربي أو إنجليزي، وبنفس المحادثة على الويب وتيليغرام\n"
-    "قلّي شو بخاطرك.")
+def capability_answer(*, telegram_configured: bool = False, model_configured: bool = False) -> str:
+    flags = (
+        "• ربط تيليغرام مهيأ بهالنسخة، بس لازم تربط محادثتك أول شي" if telegram_configured
+        else "• تيليغرام والرسائل الصوتية عليه مو مفعّلين بهالنسخة",
+        "• دردشة الذكاء الاصطناعي مهيّأة بمزوّد خارجي" if model_configured
+        else "• دردشة النموذج الحقيقي مو مفعّلة، والردود التجريبية مو إجابات من نموذج حي",
+    )
+    return "\n".join((
+        "أنا مساعدك، وهي شو بقدر ساعدك فيه هلق:",
+        "• بحفظ ملاحظاتك وبساعدك بضبط التذكيرات والملخّص اليومي",
+        "• بجاوبك عن الطقس وأوقات الصلاة وأسعار العملات ومعلومات من ويكيبيديا لما تكون المصادر متاحة",
+        *flags,
+        "قلّي شو بخاطرك.",
+    ))
+
+
+CAPABILITY_ANSWER = capability_answer()
 
 _GREET = r"(?:مرحبا|مرحبتين|اهلا|اهلين|هلا|هلا والله|هاي|هلو|سلام|السلام عليكم|صباح الخير|صباح النور|مساء الخير|مساء النور|hello|hi|hey)"
 _SMALL = r"(?:كيفك|شلونك|شو\s+اخبارك|اخبارك|كيف\s+الحال|كيف\s+صحتك|عامل\s+شو|شو\s+مسوي|عميل\s+شو)"
@@ -53,23 +58,23 @@ class SmalltalkSkill:
     async def try_handle(self, chat_id: int, text: str) -> str | None:
         return self.try_handle_sync(chat_id, text)
 
-    def try_handle_sync(self, chat_id: int, text: str) -> str | None:
+    def try_handle_sync(self, chat_id: int, text: str, *, capabilities: str = CAPABILITY_ANSWER) -> str | None:
         """Sync core: same matching as try_handle, for synchronous reply paths."""
         raw = " ".join((text or "").split())
         if not raw or len(raw) > 60:
             return None
         from persona.arabizi import candidates
         for cand in [raw, *candidates(raw)]:  # Arabizi (3.2.2): «shu fiik tsa3edni» must hit the same fixed answers
-            out = self._answer(normalize_ar(cand), chat_id)
+            out = self._answer(normalize_ar(cand), chat_id, capabilities)
             if out is not None:
                 return out
         return None
 
-    def _answer(self, t: str, chat_id: int) -> str | None:
+    def _answer(self, t: str, chat_id: int, capabilities: str) -> str | None:
         if not t:
             return None
         if CAPABILITY_RE.match(t):
-            return CAPABILITY_ANSWER
+            return capabilities
         if THANKS_RE.match(t):
             return THANKS_REPLY
         if BYE_RE.match(t):

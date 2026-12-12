@@ -1013,6 +1013,14 @@ def get_connection(db_url: str | None = None, *, pooled: bool = True) -> DBConne
     return DBConnection(raw, dialect="sqlite")
 
 
+def active_tenant_ids() -> list[str]:
+    """Read the tenant directory; callers must scope all tenant-data queries separately."""
+    with db_session() as conn:
+        return [str(row["id"]) for row in conn.execute(
+            "SELECT id FROM tenants WHERE status = 'active' ORDER BY id"
+        ).fetchall()]
+
+
 @contextmanager
 def db_session(db_url: str | None = None, *, tenant_id: str | None = None, pooled: bool = True) -> Iterator[DBConnection]:
     conn = get_connection(db_url, pooled=pooled)

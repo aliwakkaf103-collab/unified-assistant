@@ -518,7 +518,20 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
         # Deterministic smalltalk/capability answers from the ported Korona persona
         # layer: greetings, thanks, bye and "what can you do" never reach the model.
         try:
-            small = _get_smalltalk().try_handle_sync(_rotation_key(conversation_id), latest_user_message)
+            from persona.smalltalk import capability_answer
+
+            # Read configuration only; no provider probes and no implication
+            # that a configured channel or model has passed a live check.
+            provider = os.getenv("MODEL_PROVIDER", "auto").strip().lower()
+            model_configured = any(
+                provider in ("auto", name) and os.getenv(key, "").strip()
+                for name, key in (("openai", "OPENAI_API_KEY"), ("gemini", "GEMINI_API_KEY"))
+            )
+            telegram_configured = bool(os.getenv("TELEGRAM_BOT_TOKEN", "").strip() and os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip())
+            small = _get_smalltalk().try_handle_sync(
+                _rotation_key(conversation_id), latest_user_message,
+                capabilities=capability_answer(telegram_configured=telegram_configured, model_configured=model_configured),
+            )
         except Exception:
             small = None  # smalltalk is a nicety; it must never break chat
         if small:

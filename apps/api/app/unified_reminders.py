@@ -52,15 +52,16 @@ class UnifiedReminderStore:
         # yields column NAMES on dict_row - a PG-only bug the rehearsal caught).
         return [(str(r["id"]), r["user_id"], r["task"]) for r in self.db.execute(
             """SELECT id, user_id, task FROM user_reminders
-               WHERE tenant_id = ? AND sent = 0 AND due <= ? AND (claimed = 0 OR claimed < ?) AND (next_retry = 0 OR next_retry <= ?)
+               WHERE tenant_id = ? AND user_id = ? AND sent = 0 AND due <= ? AND (claimed = 0 OR claimed < ?) AND (next_retry = 0 OR next_retry <= ?)
                ORDER BY due""",
-            (self.tenant_id, now_ts, now_ts - CLAIM_HOLD_S, now_ts),
+            (self.tenant_id, self.user_id, now_ts, now_ts - CLAIM_HOLD_S, now_ts),
         ).fetchall()]
 
     def claim(self, rid: Any, now_ts: float) -> bool:
         cur = self.db.execute(
-            "UPDATE user_reminders SET claimed = ? WHERE id = ? AND tenant_id = ? AND sent = 0 AND (claimed = 0 OR claimed < ?)",
-            (now_ts, rid, self.tenant_id, now_ts - CLAIM_HOLD_S),
+            """UPDATE user_reminders SET claimed = ? WHERE id = ? AND tenant_id = ? AND user_id = ?
+               AND sent = 0 AND due <= ? AND (claimed = 0 OR claimed < ?) AND (next_retry = 0 OR next_retry <= ?)""",
+            (now_ts, rid, self.tenant_id, self.user_id, now_ts, now_ts - CLAIM_HOLD_S, now_ts),
         )
         self._commit()
         return cur.rowcount == 1
@@ -175,14 +176,6 @@ def try_answer(conn: Any, tenant_id: str, conversation_id: str, user_id: str | N
     return asyncio.run(reminders.try_handle(chat_key, text))
 
 
-def tenants_with_due(conn: Any, now_ts: float) -> list[str]:
-    """Tenants that have at least one deliverable reminder right now."""
-    return [str(r["tenant_id"]) for r in conn.execute(
-        "SELECT DISTINCT tenant_id FROM user_reminders WHERE sent = 0 AND due <= ? AND (claimed = 0 OR claimed < ?) AND (next_retry = 0 OR next_retry <= ?)",
-        (now_ts, now_ts - CLAIM_HOLD_S, now_ts),
-    ).fetchall()]
-
-
 def deliver_due_reminders(send) -> int:
     """One delivery pass over every tenant with due reminders.
 
@@ -191,16 +184,16 @@ def deliver_due_reminders(send) -> int:
     logic; a failed send is retried with growing hold, never in a tight loop.
     Runs inside each tenant's RLS scope via db_session(tenant_id=...).
     """
-    from app.db import db_session
+    from app.db import active_tenant_ids, db_session
 
     delivered = 0
-    with db_session() as conn:
-        tenants = tenants_with_due(conn, time.time())
-    for tenant_id in tenants:
+    for tenant_id in active_tenant_ids():
+        now = time.time()
         with db_session(tenant_id=tenant_id) as conn:
             user_ids = [str(r["user_id"]) for r in conn.execute(
-                "SELECT DISTINCT user_id FROM user_reminders WHERE tenant_id = ? AND sent = 0 AND due <= ?",
-                (tenant_id, time.time()),
+                """SELECT DISTINCT user_id FROM user_reminders WHERE tenant_id = ? AND sent = 0 AND due <= ?
+                   AND (claimed = 0 OR claimed < ?) AND (next_retry = 0 OR next_retry <= ?)""",
+                (tenant_id, now, now - CLAIM_HOLD_S, now),
             ).fetchall()]
             for user_id in user_ids:
                 store = UnifiedReminderStore(conn, tenant_id, user_id)

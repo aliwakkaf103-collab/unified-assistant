@@ -60,6 +60,20 @@ class UnifiedBriefStore:
         )
         self._commit()
 
+    def claim_day(self, hhmm: str, previous_day: str, day: str) -> bool:
+        """Atomically reserve this occurrence before attempting delivery."""
+        cur = self.db.execute(
+            "UPDATE user_briefs SET last_day = ? WHERE tenant_id = ? AND user_id = ? AND hhmm = ? AND last_day = ?",
+            (day, self.tenant_id, self.user_id, hhmm, previous_day),
+        )
+        return cur.rowcount == 1
+
+    def release_day(self, hhmm: str, previous_day: str, day: str) -> None:
+        self.db.execute(
+            "UPDATE user_briefs SET last_day = ? WHERE tenant_id = ? AND user_id = ? AND hhmm = ? AND last_day = ?",
+            (previous_day, self.tenant_id, self.user_id, hhmm, day),
+        )
+
 
 def _brief(conn: Any, tenant_id: str, user_id: str, *, weather=None, prayer=None, gold=None, occasions=None, holidays=None) -> Brief:
     from app.unified_reminders import UnifiedReminderStore
@@ -117,29 +131,38 @@ def _send_factory():
 
 def deliver_due_briefs(send=None, *, weather=None, prayer=None, gold=None, occasions=None, holidays=None, clock=time.time) -> int:
     """One brief delivery pass over every subscribed tenant+user whose time has come."""
-    from app.db import db_session
+    from app.db import active_tenant_ids, db_session
 
     if send is None:
         send = _send_factory()
     stamp = datetime.fromtimestamp(clock(), TZ)
     day, hm = stamp.strftime("%Y-%m-%d"), stamp.strftime("%H:%M")
     sent = 0
-    with db_session() as conn:
-        rows = conn.execute(
-            "SELECT DISTINCT tenant_id, user_id, hhmm, last_day FROM user_briefs WHERE hhmm <= ? AND last_day != ?",
-            (hm, day),
-        ).fetchall()
-    for row in rows:
-        tenant_id, user_id = str(row["tenant_id"]), str(row["user_id"])
-        try:
-            with db_session(tenant_id=tenant_id) as conn:
-                brief = _brief(conn, tenant_id, user_id, weather=weather, prayer=prayer, gold=gold, occasions=occasions, holidays=holidays)
-                text = asyncio.run(brief.build(0))
-                store = UnifiedBriefStore(conn, tenant_id, user_id)
-            asyncio.run(send(tenant_id, user_id, text))
-            with db_session(tenant_id=tenant_id) as conn:
-                UnifiedBriefStore(conn, tenant_id, user_id).mark(0, day)
-            sent += 1
-        except Exception:
-            log.warning("brief delivery failed for tenant %s", tenant_id, exc_info=True)
+    for tenant_id in active_tenant_ids():
+        with db_session(tenant_id=tenant_id) as conn:
+            rows = conn.execute(
+                """SELECT user_id, hhmm, last_day FROM user_briefs
+                   WHERE tenant_id = ? AND hhmm <= ? AND last_day < ? ORDER BY user_id""",
+                (tenant_id, hm, day),
+            ).fetchall()
+        for row in rows:
+            user_id, hhmm, previous_day = str(row["user_id"]), row["hhmm"], row["last_day"]
+            claimed = False
+            try:
+                with db_session(tenant_id=tenant_id) as conn:
+                    brief = _brief(conn, tenant_id, user_id, weather=weather, prayer=prayer, gold=gold, occasions=occasions, holidays=holidays)
+                    text = asyncio.run(brief.build(0))
+                    claimed = UnifiedBriefStore(conn, tenant_id, user_id).claim_day(hhmm, previous_day, day)
+                if not claimed:
+                    continue
+                # Persist the reservation before network I/O so overlapping ticks
+                # cannot send twice. A process crash at this point can miss this
+                # day's brief; the next day remains eligible.
+                asyncio.run(send(tenant_id, user_id, text))
+                sent += 1
+            except Exception:
+                if claimed:
+                    with db_session(tenant_id=tenant_id) as conn:
+                        UnifiedBriefStore(conn, tenant_id, user_id).release_day(hhmm, previous_day, day)
+                log.warning("brief delivery failed for tenant %s", tenant_id, exc_info=True)
     return sent

@@ -21,7 +21,7 @@ from persona.smalltalk import CAPABILITY_ANSWER, SmalltalkSkill  # noqa: E402
 @pytest.mark.parametrize("t", ["شو فيك تساعدني", "شو بتعرف تعمل", "قلي قدراتك", "شو ممكن تساعدني فيه", "what can you do", "شو قدراتك"])
 async def test_capability_questions_get_the_direct_answer(t):
     out = await SmalltalkSkill().try_handle(1, t)
-    assert out == CAPABILITY_ANSWER and "ملخّص يومي" in out and "بولّد" not in out and "أنا مساعدك" in out
+    assert out == CAPABILITY_ANSWER and "الملخّص اليومي" in out and "بولّد" not in out and "أنا مساعدك" in out
 
 
 @pytest.mark.parametrize("t", ["شو اخبارك", "شو أخبارك", "شو اخبارك اليوم", "شو اخبارك هالأيام", "كيفك", "شلونك", "مرحبا", "هلا والله كيفك"])
