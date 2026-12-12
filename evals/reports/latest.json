@@ -1,0 +1,1087 @@
+{
+ "started": "2026-12-09 02:37 UTC",
+ "version": "1",
+ "hash": "e9c2fc657a769d3c",
+ "results": [
+  {
+   "id": "contract-crypto-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'bitcoin: 61,234 USD, +1.5% in 24h (CoinGecko, fetched 2026-12-09 02:37 UTC, can lag a minute)'"
+  },
+  {
+   "id": "contract-crypto-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'bitcoin: 61,234 USD, +1.5% in 24h (CoinGecko, fetched 2026-12-09 02:37 UTC, can lag a minute)'"
+  },
+  {
+   "id": "contract-fx-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'100 USD = 92.00 EUR (rate 0.92, reference rate updated Wed, 09 Dec 2026 00:00:01; not a bank or market-street quote)'"
+  },
+  {
+   "id": "contract-outage-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "contract-weather-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'Damascus, Syria: 18.5°C, mostly clear, wind 12.0 km/h, humidity 40% (Open-Meteo, observed 2026-12-09 02:00 local time)'"
+  },
+  {
+   "id": "contract-weather-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'Damascus, Syria: 18.5°C, mostly clear, wind 12.0 km/h, humidity 40% (Open-Meteo, observed 2026-12-09 02:00 local time)'"
+  },
+  {
+   "id": "contract-weather-ar-02",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'Damascus, Syria: 18.5°C, mostly clear, wind 12.0 km/h, humidity 40% (Open-Meteo, observed 2026-12-09 02:00 local time)'"
+  },
+  {
+   "id": "contract-forecast-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'Aleppo, Syria: 2026-12-09: 10 to 20°C, mostly clear, rain chance 0%; 2026-12-10: 9 to 18°C, light rain, rain chance 60%; 2026-12-11: 11 to 19°C, overcast, rain"
+  },
+  {
+   "id": "contract-forecast-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'Aleppo, Syria: 2026-12-09: 10 to 20°C, mostly clear, rain chance 0%; 2026-12-10: 9 to 18°C, light rain, rain chance 60%; 2026-12-11: 11 to 19°C, overcast, rain"
+  },
+  {
+   "id": "contract-sun-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'Damascus: sunrise 06:30, sunset 16:45 on 2026-12-09, local time (Open-Meteo)'"
+  },
+  {
+   "id": "contract-sun-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'Damascus: sunrise 06:30, sunset 16:45 on 2026-12-09, local time (Open-Meteo)'"
+  },
+  {
+   "id": "contract-prayer-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'damascus, 09-12-2026: Fajr 05:00, Sunrise 06:30, Dhuhr 12:00, Asr 15:00, Maghrib 17:30, Isha 19:00 (Aladhan, Muslim World League method, local time; check your"
+  },
+  {
+   "id": "contract-prayer-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'دمشق, 09-12-2026: Fajr 05:00, Sunrise 06:30, Dhuhr 12:00, Asr 15:00, Maghrib 17:30, Isha 19:00 (Aladhan, Muslim World League method, local time; check your mos"
+  },
+  {
+   "id": "contract-holiday-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "\"Next public holidays in SY: 2026-12-25 Christmas Day; 2027-01-01 New Year's Day (Nager.Date; some regions differ; Islamic dates are not covered for every count"
+  },
+  {
+   "id": "contract-wiki-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'Albert Einstein: German-born theoretical physicist who developed relativity. (Wikipedia en, checked 2026-12-09 02:37 UTC)'"
+  },
+  {
+   "id": "contract-wiki-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'Albert Einstein: German-born theoretical physicist who developed relativity. (Wikipedia ar, checked 2026-12-09 02:37 UTC)'"
+  },
+  {
+   "id": "contract-news-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "\"Latest headlines for 'syria' (Bing News, fetched 2026-12-09 02:37 UTC; headlines are not verified facts):\\n1. Test headline one (example.com, Wed, 09 Dec 2026)"
+  },
+  {
+   "id": "contract-news-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "\"Latest headlines for 'سوريا' (Bing News, fetched 2026-12-09 02:37 UTC; headlines are not verified facts):\\n1. Test headline one (example.com, Wed, 09 Dec 2026)"
+  },
+  {
+   "id": "contract-crypto-en-02",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'ethereum: 3,050 USD, -0.8% in 24h (CoinGecko, fetched 2026-12-09 02:37 UTC, can lag a minute)'"
+  },
+  {
+   "id": "contract-fx-en-02",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'50 EUR = 54.50 USD (rate 1.09, reference rate updated Wed, 09 Dec 2026 00:00:01; not a bank or market-street quote)'"
+  },
+  {
+   "id": "contract-calc-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'25 + 17 = 42'"
+  },
+  {
+   "id": "contract-calc-en-02",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'2^10 = 1024'"
+  },
+  {
+   "id": "contract-percent-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'15% of 200 = 30'"
+  },
+  {
+   "id": "contract-unit-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'100 kg = 220.462 lb'"
+  },
+  {
+   "id": "contract-unit-en-02",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'100 F = 37.7778 C'"
+  },
+  {
+   "id": "contract-weekday-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'2026-12-09 is a Wednesday'"
+  },
+  {
+   "id": "contract-weekday-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'2026-12-09 هو يوم الأربعاء'"
+  },
+  {
+   "id": "contract-time-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'Asia/Dubai: Wed 2026-12-09 06:37'"
+  },
+  {
+   "id": "contract-avg-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'Average = 20'"
+  },
+  {
+   "id": "contract-tip-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'Tip 6, total 46'"
+  },
+  {
+   "id": "contract-split-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'25 each'"
+  },
+  {
+   "id": "contract-bmi-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'BMI 22.9 (normal, WHO ranges).'"
+  },
+  {
+   "id": "contract-age-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'You are 21 or 22, depending on your birthday.'"
+  },
+  {
+   "id": "contract-age-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'عمرك 21 أو 22 حسب يوم ميلادك.'"
+  },
+  {
+   "id": "contract-countdown-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "'باقي 16 يوم على عيد الميلاد (2026-12-25).'"
+  },
+  {
+   "id": "contract-dur-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'3,600 seconds in 1 hour'"
+  },
+  {
+   "id": "contract-between-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'31 days between 2026-01-01 and 2026-02-01.'"
+  },
+  {
+   "id": "contract-pow-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'2 ^ 10 = 1024'"
+  },
+  {
+   "id": "contract-holiday-en-02",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "\"Next public holidays in JO: 2026-12-25 Christmas Day; 2027-01-01 New Year's Day (Nager.Date; some regions differ; Islamic dates are not covered for every count"
+  },
+  {
+   "id": "contract-unit-en-01b",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'5 km = 3.10686 mi'"
+  },
+  {
+   "id": "contract-err-place-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "contract-err-place-ar-01",
+   "tier": 2,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "contract-err-coin-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "contract-err-wiki-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "contract-err-fx-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "contract-err-forecast-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "contract-err-sun-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "contract-err-holiday-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "contract-holiday-past-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "'No more public holidays listed for SY this year (Nager.Date, fetched 2026-12-09 02:37 UTC).'"
+  },
+  {
+   "id": "contract-holiday-uae-en-01",
+   "tier": 2,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "\"Next public holidays in AE: 2026-12-25 Christmas Day; 2027-01-01 New Year's Day (Nager.Date; some regions differ; Islamic dates are not covered for every count"
+  },
+  {
+   "id": "route-ar-weather-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.now', {'place': 'دمشق'})"
+  },
+  {
+   "id": "route-ar-crypto-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('crypto.price', {'coin': 'بيتكوين'})"
+  },
+  {
+   "id": "route-ar-time-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('time.world', {'zones': 'Europe/London'})"
+  },
+  {
+   "id": "route-ar-weekday-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('date.weekday', {'date': 'today'})"
+  },
+  {
+   "id": "route-ar-weather-02",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.now', {'place': 'حلب'})"
+  },
+  {
+   "id": "route-ar-weather-03",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.now', {'place': 'بيروت'})"
+  },
+  {
+   "id": "route-ar-temp-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.now', {'place': 'دمشق'})"
+  },
+  {
+   "id": "route-ar-forecast-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.forecast', {'place': 'حلب', 'days': 3})"
+  },
+  {
+   "id": "route-ar-sun-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('sun.times', {'place': 'دمشق'})"
+  },
+  {
+   "id": "route-ar-sun-02",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('sun.times', {'place': 'حمص'})"
+  },
+  {
+   "id": "route-ar-sun-03",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('sun.times', {'place': 'damascus'})"
+  },
+  {
+   "id": "route-ar-fx-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('fx.rate', {'amount': '50', 'from': 'دولار', 'to': 'يورو'})"
+  },
+  {
+   "id": "route-ar-fx-02",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('fx.rate', {'amount': '200', 'from': 'دولار', 'to': 'ليره'})"
+  },
+  {
+   "id": "route-ar-crypto-02",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('crypto.price', {'coin': 'ايثيريوم'})"
+  },
+  {
+   "id": "route-ar-crypto-03",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('crypto.price', {'coin': 'سولانا'})"
+  },
+  {
+   "id": "route-ar-time-02",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('time.world', {'zones': 'Asia/Riyadh'})"
+  },
+  {
+   "id": "route-ar-time-03",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('time.world', {'zones': 'Asia/Damascus'})"
+  },
+  {
+   "id": "route-ar-prayer-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('prayer.times', {'city': 'دمشق', 'country': 'Syria'})"
+  },
+  {
+   "id": "route-ar-prayer-02",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('prayer.times', {'city': 'حلب', 'country': 'Syria'})"
+  },
+  {
+   "id": "route-ar-smalltalk-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('smalltalk', {'text': 'مرحبا'})"
+  },
+  {
+   "id": "route-ar-smalltalk-02",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('smalltalk', {'text': 'كيفك'})"
+  },
+  {
+   "id": "route-ar-smalltalk-03",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('smalltalk', {'text': 'شكرا'})"
+  },
+  {
+   "id": "route-ar-news-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('news.headlines', {'topic': 'سوريا'})"
+  },
+  {
+   "id": "route-ar-wiki-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('wiki.summary', {'title': 'ألبرت أينشتاين'})"
+  },
+  {
+   "id": "route-ar-countdown-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': 'باقي 16 يوم على عيد الميلاد (2026-12-25).'})"
+  },
+  {
+   "id": "route-ar-nextwd-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': 'باقي 2 يوم على الجمعة.'})"
+  },
+  {
+   "id": "route-ar-age-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': 'عمرك 21 أو 22 حسب يوم ميلادك.'})"
+  },
+  {
+   "id": "route-ar-dur-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': '24 ساعه في يوم'})"
+  },
+  {
+   "id": "route-ar-unit-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('unit.convert', {'value': '100', 'from': 'kg', 'to': 'lb'})"
+  },
+  {
+   "id": "route-ar-tempunit-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('unit.convert', {'value': '30', 'from': 'c', 'to': 'f'})"
+  },
+  {
+   "id": "route-ar-tempunit-02",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('unit.convert', {'value': '100', 'from': 'f', 'to': 'c'})"
+  },
+  {
+   "id": "route-ar-nomatch-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "route-ar-forecast-week-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.forecast', {'place': 'حلب', 'days': 3})"
+  },
+  {
+   "id": "route-ar-avg-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': 'المتوسط = 15'})"
+  },
+  {
+   "id": "route-ar-day-tomorrow-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('date.weekday', {'date': 'tomorrow'})"
+  },
+  {
+   "id": "route-ar-km-mi-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('unit.convert', {'value': '10', 'from': 'km', 'to': 'mi'})"
+  },
+  {
+   "id": "route-ar-pct-01",
+   "tier": 1,
+   "lang": "ar",
+   "ok": true,
+   "problems": [],
+   "actual": "('percent.calc', {'kind': 'of', 'x': '15', 'y': '200'})"
+  },
+  {
+   "id": "route-en-weather-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.now', {'place': 'damascus'})"
+  },
+  {
+   "id": "route-en-fx-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('fx.rate', {'amount': '100', 'from': 'usd', 'to': 'eur'})"
+  },
+  {
+   "id": "route-en-weekday-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('date.weekday', {'date': 'today'})"
+  },
+  {
+   "id": "route-en-nomatch-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "route-en-weather-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.now', {'place': 'aleppo'})"
+  },
+  {
+   "id": "route-en-weather-03",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.now', {'place': 'berlin'})"
+  },
+  {
+   "id": "route-en-forecast-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.forecast', {'place': 'damascus', 'days': 3})"
+  },
+  {
+   "id": "route-en-forecast-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('weather.forecast', {'place': 'cairo', 'days': 3})"
+  },
+  {
+   "id": "route-en-sun-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('sun.times', {'place': 'cairo'})"
+  },
+  {
+   "id": "route-en-sun-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('sun.times', {'place': 'riyadh'})"
+  },
+  {
+   "id": "route-en-sun-03",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('sun.times', {'place': 'damascus'})"
+  },
+  {
+   "id": "route-en-fx-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('fx.rate', {'amount': '50', 'from': 'eur', 'to': 'usd'})"
+  },
+  {
+   "id": "route-en-fx-03",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('fx.rate', {'amount': '1', 'from': 'usd', 'to': 'try'})"
+  },
+  {
+   "id": "route-en-crypto-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('crypto.price', {'coin': 'ethereum'})"
+  },
+  {
+   "id": "route-en-crypto-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('crypto.price', {'coin': 'bitcoin'})"
+  },
+  {
+   "id": "route-en-time-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('time.world', {'zones': 'Asia/Dubai'})"
+  },
+  {
+   "id": "route-en-time-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('time.world', {'zones': 'Asia/Tokyo'})"
+  },
+  {
+   "id": "route-en-time-03",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('time.world', {'zones': 'Asia/Damascus'})"
+  },
+  {
+   "id": "route-en-prayer-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('prayer.times', {'city': 'amman', 'country': 'Jordan'})"
+  },
+  {
+   "id": "route-en-weekday-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('date.weekday', {'date': 'tomorrow'})"
+  },
+  {
+   "id": "route-en-smalltalk-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('smalltalk', {'text': 'hello'})"
+  },
+  {
+   "id": "route-en-smalltalk-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('smalltalk', {'text': 'how are you'})"
+  },
+  {
+   "id": "route-en-news-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('news.headlines', {'topic': 'syria'})"
+  },
+  {
+   "id": "route-en-holiday-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('holiday.next', {'country': 'syria'})"
+  },
+  {
+   "id": "route-en-holiday-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('holiday.next', {'country': 'uae'})"
+  },
+  {
+   "id": "route-en-wiki-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('wiki.summary', {'title': 'Albert Einstein'})"
+  },
+  {
+   "id": "route-en-wiki-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('wiki.summary', {'title': 'Photosynthesis'})"
+  },
+  {
+   "id": "route-en-pow-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('special', {'kind': 'pow', 'nums': ('2', '10')})"
+  },
+  {
+   "id": "route-en-calc-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('calc', {'expr': '2^10'})"
+  },
+  {
+   "id": "route-en-sq-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('special', {'kind': 'sq', 'nums': ('5',)})"
+  },
+  {
+   "id": "route-en-cube-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('special', {'kind': 'cube', 'nums': ('7',)})"
+  },
+  {
+   "id": "route-en-calc-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('calc', {'expr': '25 + 17'})"
+  },
+  {
+   "id": "route-en-calc-03",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('calc', {'expr': '100/4'})"
+  },
+  {
+   "id": "route-en-countdown-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': '16 days until Christmas (2026-12-25).'})"
+  },
+  {
+   "id": "route-en-nextwd-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': '2 days until Friday.'})"
+  },
+  {
+   "id": "route-en-age-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': 'You are 21 or 22, depending on your birthday.'})"
+  },
+  {
+   "id": "route-en-bmi-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': 'BMI 22.9 (normal, WHO ranges).'})"
+  },
+  {
+   "id": "route-en-tip-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': 'Tip 6, total 46'})"
+  },
+  {
+   "id": "route-en-avg-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': 'Average = 20'})"
+  },
+  {
+   "id": "route-en-split-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': '25 each'})"
+  },
+  {
+   "id": "route-en-dur-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': '3,600 seconds in 1 hour'})"
+  },
+  {
+   "id": "route-en-between-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': '31 days between 2026-01-01 and 2026-02-01.'})"
+  },
+  {
+   "id": "route-en-percent-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('percent.calc', {'kind': 'of', 'x': '15', 'y': '200'})"
+  },
+  {
+   "id": "route-en-unit-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('unit.convert', {'value': '5', 'from': 'km', 'to': 'mi'})"
+  },
+  {
+   "id": "route-en-unit-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('unit.convert', {'value': '100', 'from': 'f', 'to': 'c'})"
+  },
+  {
+   "id": "route-en-nomatch-02",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "None"
+  },
+  {
+   "id": "route-en-avg-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('misc.quick', {'kind': 'text', 'arg': 'Average = 15'})"
+  },
+  {
+   "id": "route-en-day-yesterday-01",
+   "tier": 1,
+   "lang": "en",
+   "ok": true,
+   "problems": [],
+   "actual": "('date.weekday', {'date': 'yesterday'})"
+  }
+ ]
+}

@@ -1,0 +1,102 @@
+/* A30 day/night theme tokens. Theme = data-theme="day"|"night" on <html>. */
+:root,
+[data-theme="day"] {
+  --bg: #f4f5f3;
+  --surface: #ffffff;
+  --surface-2: #edf1f7;
+  --border: #e3e6ea;
+  --border-strong: #d8dce2;
+  --text: #141b26;
+  --text-secondary: #4b5563;
+  --text-muted: #5f6773;
+  --accent: #1e3a5f;
+  --accent-hover: #2a4e7c;
+  --accent-soft: #edf1f7;
+  --on-accent: #ffffff;
+  --focus-ring-color: #1e3a5f;
+  --success: #1f7a4a;
+  --warning: #a85a04;
+  --danger: #c03531;
+  --link: #1e3a5f;
+  --shadow-card: 0 2px 14px rgba(20, 30, 50, 0.06);
+  --banner-bg: #fff3e0;
+  --banner-text: #8a4b00;
+  --banner-border: #f0dfc0;
+  --overlay: rgba(20, 27, 38, 0.45);
+  --tint-success: rgba(46, 158, 98, 0.14);
+  --tint-warning: rgba(217, 119, 6, 0.14);
+  --tint-danger: rgba(214, 69, 65, 0.12);
+  --tint-info: rgba(30, 58, 95, 0.08);
+  /* Popover/menu surfaces and text: --card was referenced across global.css but never
+     defined, so every menu fell back to white in night mode (Ali's Galaxy A30 report). */
+  --card: #ffffff;
+  --ink: #1c2333;
+  --line: #d8dbe2;
+  --tint: #eef2ff;
+  color-scheme: light;
+}
+
+[data-theme="night"] {
+  --bg: #0d1117;
+  --surface: #141a23;
+  --surface-2: #11161e;
+  --border: #262e3b;
+  --border-strong: #2a3140;
+  --text: #f0eee9;
+  --text-secondary: #c9cfd9;
+  --text-muted: #8b93a1;
+  --accent: #c9a227;
+  --accent-hover: #ddb44a;
+  --accent-soft: rgba(201, 162, 39, 0.12);
+  --on-accent: #17130a;
+  --focus-ring-color: #c9a227;
+  --success: #3fb97c;
+  --warning: #d9a03f;
+  --danger: #f26d6d;
+  --link: #e5c158;
+  --shadow-card: none;
+  --banner-bg: #2a2110;
+  --banner-text: #e5c158;
+  --banner-border: #4a3a18;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --tint-success: rgba(63, 185, 124, 0.16);
+  --tint-warning: rgba(217, 160, 63, 0.16);
+  --tint-danger: rgba(242, 109, 109, 0.16);
+  --tint-info: rgba(201, 162, 39, 0.12);
+  --card: #141a23;
+  --ink: #f0eee9;
+  --line: #262e3b;
+  --tint: #1f2733;
+  color-scheme: dark;
+}
+
+:root {
+  /* shape + type */
+  --radius-card: 10px;
+  --radius-panel: 14px;
+  --radius-control: 8px;
+  --hairline: 1px solid var(--border);
+  --font-ui: "Noto Sans Arabic", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-display: "Noto Kufi Arabic", "Noto Sans Arabic", system-ui, sans-serif;
+  --space-xs: 6px;
+  --space-sm: 10px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  /* Two layers: a gap in the page color keeps the ring visible on filled accent buttons. */
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus-ring-color);
+
+  /* legacy aliases (existing components keep working) */
+  --bg-canvas: var(--bg);
+  --bg-surface: var(--surface);
+  --bg-elevated: var(--surface-2);
+  --border-subtle: var(--border);
+  --text-primary: var(--text);
+  --accent-primary: var(--accent);
+  --status-success: var(--success);
+  --status-warning: var(--warning);
+  --status-danger: var(--danger);
+  --radius-sm: var(--radius-control);
+  --radius-md: var(--radius-card);
+  --radius-lg: var(--radius-panel);
+  --font-sans: var(--font-ui);
+}

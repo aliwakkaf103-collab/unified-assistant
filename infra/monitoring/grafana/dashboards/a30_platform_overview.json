@@ -1,0 +1,41 @@
+{
+  "title": "A30 AI Executive — Production & SOC Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API Availability",
+      "targets": [{ "expr": "up{job=\"a30_api\"}" }]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "HTTP Requests & 5xx Errors",
+      "targets": [
+        { "expr": "rate(a30_platform_counter_total{metric=\"http_requests_total\"}[5m])", "legendFormat": "Requests/s" },
+        { "expr": "rate(a30_platform_counter_total{metric=\"http_5xx_total\"}[5m])", "legendFormat": "5xx/s" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Tasks Completed & DLQ",
+      "targets": [
+        { "expr": "a30_platform_counter_total{metric=\"task_completed\"}", "legendFormat": "Completed" },
+        { "expr": "a30_platform_counter_total{metric=\"task_dlq\"}", "legendFormat": "DLQ" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "SOC Events & Incidents",
+      "targets": [
+        { "expr": "a30_platform_counter_total{metric=\"soc_events_ingested_total\"}", "legendFormat": "SOC Events" },
+        { "expr": "a30_platform_counter_total{metric=\"soc_incidents_created_total\"}", "legendFormat": "SOC Incidents" }
+      ]
+    }
+  ]
+}

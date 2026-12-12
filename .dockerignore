@@ -1,0 +1,17 @@
+# Keep secrets, local state and bulky build output out of every image build context.
+.git
+.github
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite*
+**/__pycache__
+**/*.pyc
+**/node_modules
+apps/web/dist
+apps/android
+tests
+docs
+.pytest_cache
+.mypy_cache

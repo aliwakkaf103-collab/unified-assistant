@@ -1,0 +1,6 @@
+/* wave-ar-mobile.css
+ * Arabic/RTL mobile (<=420px) overflow and clipping fixes found by
+ * tools/probes/ar-mobile-390px.mjs. One import line lives in main.tsx.
+ * Rules land here as the live probe run reports bugs; each rule names the
+ * screen and the bug it fixes.
+ */

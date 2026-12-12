@@ -1,0 +1,2878 @@
+@import "./tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+html:not(.no-transitions) body,
+html:not(.no-transitions) .topbar,
+html:not(.no-transitions) .sidebar,
+html:not(.no-transitions) .card,
+html:not(.no-transitions) .btn,
+html:not(.no-transitions) .input,
+html:not(.no-transitions) .select,
+html:not(.no-transitions) .nav-item {
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.no-transitions *,
+.no-transitions *::before,
+.no-transitions *::after {
+  transition: none !important;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.app-shell {
+  min-height: calc(var(--vh, 1vh) * 100);
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  height: 56px;
+  padding: 0 var(--space-lg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.topbar-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.topbar-brand {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.project-pill {
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  max-width: 220px;
+  min-width: 0;
+}
+
+.icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.bell-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+}
+[dir="rtl"] .bell-badge { left: -6px; right: auto; }
+
+.user-menu-root {
+  position: relative;
+}
+
+.user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding-block-start: 0;
+  padding-block-end: 0;
+  padding-inline-start: 6px;
+  padding-inline-end: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.user-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 240px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: 0 10px 34px rgba(20, 30, 50, 0.16);
+  padding: 6px;
+  z-index: 60;
+}
+[dir="rtl"] .user-menu-panel { left: 0; right: auto; }
+
+[data-theme="night"] .user-menu-panel {
+  box-shadow: var(--shadow-card);
+}
+
+.user-menu-head {
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+
+.user-menu-name {
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.user-menu-email {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: start;
+}
+
+.user-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.user-menu-item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.user-menu-item.danger {
+  color: var(--danger);
+}
+
+.user-menu-label {
+  flex: 1;
+}
+
+.user-menu-value {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.user-menu-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+
+.switch {
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  position: relative;
+  flex-shrink: 0;
+}
+
+.switch.on {
+  background: var(--accent);
+}
+
+.switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+[dir="rtl"] .switch-knob { right: 2px; left: auto; }
+
+.switch.on .switch-knob {
+  left: 16px;
+}
+[dir="rtl"] .switch.on .switch-knob { right: 16px; left: auto; }
+
+.workspace-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sidebar {
+  width: 228px;
+  background: var(--bg-surface);
+  border-inline-end: 1px solid var(--border-subtle);
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 56px;
+  align-self: flex-start;
+  height: calc(var(--vh, 1vh) * 100 - 56px);
+  overflow-y: auto;
+}
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.nav-caret {
+  margin-inline-start: auto;
+  transform: rotate(90deg);
+  flex-shrink: 0;
+}
+.nav-caret-open {
+  transform: rotate(-90deg);
+}
+.nav-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-sub .nav-item {
+  padding-inline-start: 26px;
+}
+
+/* B005: cap the unfolded chat list at 30 rows (30 * 38px row + gaps) and scroll the rest. */
+.nav-all-scroll {
+  max-height: 1198px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* B017: password input + show/hide toggle on one row. */
+.password-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.password-row .input {
+  flex: 1;
+  min-width: 0;
+}
+.password-toggle {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.nav-group-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  color: var(--text-muted);
+  padding: 6px 10px 4px;
+}
+
+.nav-pinned {
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drawer-backdrop,
+.drawer-head,
+.mobile-only,
+.bottom-tabs {
+  display: none;
+}
+
+.nav-item {
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.no-transitions *,
+.no-transitions *::before,
+.no-transitions *::after {
+  transition: none !important;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.app-shell {
+  min-height: calc(var(--vh, 1vh) * 100);
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 12px var(--space-lg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.workspace-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sidebar {
+  width: 208px;
+  background: var(--bg-surface);
+  border-inline-end: 1px solid var(--border-subtle);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sidebar.collapsed {
+  width: 72px;
+  padding-inline-start: 8px;
+  padding-inline-end: 8px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: start;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  min-height: 38px;
+}
+
+.nav-item:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.nav-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.main-content {
+  flex: 1;
+  padding: 24px 26px;
+  max-width: 1320px;
+  width: 100%;
+  margin-inline-start: auto;
+  margin-inline-end: auto;
+  overflow-x: hidden;
+}
+
+.grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-md);
+}
+
+.card {
+  background: var(--surface);
+  border: var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 16px;
+}
+
+.login-card {
+  box-shadow: var(--shadow-card);
+  border-radius: var(--radius-panel);
+}
+
+.brand {
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  min-height: 42px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  min-height: 44px;
+}
+
+[data-theme="night"] .btn-primary {
+  background: linear-gradient(135deg, #c9a227, #ddb44a);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+[data-theme="night"] .btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn-secondary {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+[data-theme="night"] .btn-danger {
+  color: #17130a;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* B016: the disabled primary action (e.g. Send) keeps a readable, intentionally
+   muted surface instead of a washed-out 0.55-opacity accent. */
+.btn-primary:disabled {
+  opacity: 1;
+  background: var(--border-strong);
+  color: var(--surface);
+}
+[data-theme="night"] .btn-primary:disabled {
+  background: var(--border-strong);
+  color: var(--text);
+}
+
+/* B007: cold-start skeleton blocks. The shimmer runs only when the user has
+   not asked for reduced motion (B024). */
+.skeleton {
+  display: block;
+  border-radius: var(--radius-control);
+  background: var(--border);
+}
+.skeleton-kpi {
+  width: 64px;
+  height: 28px;
+}
+.skeleton-block {
+  width: 100%;
+  height: 120px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton {
+    animation: skeleton-pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes skeleton-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+  }
+}
+
+.input,
+.select,
+.textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.input:focus,
+.select:focus,
+.textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+a {
+  color: var(--link);
+}
+
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.data-table th,
+.data-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: start;
+}
+
+.data-table th {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-md);
+  z-index: 50;
+}
+
+.modal-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-lg);
+  max-width: 460px;
+  width: 100%;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.page-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.page-subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.page-header-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.page-header-actions .btn {
+  min-height: 38px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.kpi-value {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.kpi-grid .card {
+  padding: 14px 16px;
+}
+
+.kpi-grid h3 {
+  font-size: 12px !important;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: 1.9fr 1fr;
+  gap: var(--space-md);
+}
+
+.dashboard-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.muted-text {
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.small {
+  font-size: 11px;
+}
+
+.link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+.approval-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.approval-row:last-child {
+  border-bottom: 0;
+}
+
+.approval-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.approval-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-mini {
+  min-height: 32px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+}
+
+.activity-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.activity-row:last-child {
+  border-bottom: 0;
+}
+
+.activity-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.activity-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .mobile-only {
+    display: inline-flex;
+  }
+
+  .topbar {
+    padding: 0 var(--space-md);
+  }
+
+  .topbar-side {
+    gap: 8px;
+  }
+
+  .brand-sub,
+  .user-chip-name,
+  .user-chip > svg {
+    display: none;
+  }
+
+  .user-chip {
+    padding: 0 4px;
+    padding-inline-start: 4px;
+    padding-inline-end: 4px;
+    border-radius: 50%;
+    width: 36px;
+    justify-content: center;
+  }
+
+  .project-pill {
+    max-width: 34vw;
+  }
+
+  /* iOS Safari zooms the page when a focused field is under 16px and does not
+     zoom back out; keep every text control at 16px on phones. */
+  .input,
+  .select,
+  .textarea,
+  .project-pill {
+    font-size: 16px;
+  }
+
+  .sidebar {
+    position: fixed;
+    inset-block: 0;
+    left: 0;
+    top: 0;
+    height: 100%;
+    width: 272px;
+    z-index: 45;
+    overflow-y: auto;
+    transition: transform 0.2s ease;
+    transform: translateX(-100%);
+  }
+[dir="rtl"] .sidebar { right: 0; left: auto; }
+
+  .main-content {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  [dir="rtl"] .sidebar {
+    transform: translateX(100%);
+  }
+
+  .sidebar.drawer-open,
+  [dir="rtl"] .sidebar.drawer-open {
+    transform: translateX(0);
+  }
+
+  /* Closed drawer is off-canvas only: also hide it from Tab order and the AX tree
+     (visibility flips after the slide-out so the transition still plays). */
+  .sidebar:not(.drawer-open) {
+    visibility: hidden;
+    transition: transform 0.2s ease, visibility 0s linear 0.2s;
+  }
+  .sidebar.drawer-open {
+    visibility: visible;
+    transition: transform 0.2s ease, visibility 0s;
+  }
+
+  .drawer-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 4px 10px;
+  }
+
+  .drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: var(--overlay);
+    z-index: 40;
+  }
+
+  .bottom-tabs {
+    display: flex;
+    justify-content: space-around;
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    height: calc(58px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+    z-index: 30;
+  }
+
+  .bottom-tabs .tab {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .bottom-tabs .tab {
+    position: relative;
+  }
+
+  /* B008: the active tab must not rely on colour alone (night: muted grey vs gold is only
+     ~1.3:1). A 3px bar on the tab's top edge marks it in both themes. No left/right: the
+     abs-pos box sits at its static position, centred by the tab's align-items. */
+  .bottom-tabs .tab.active {
+    color: var(--accent);
+  }
+
+  .bottom-tabs .tab.active::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    width: 44%;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: var(--accent);
+  }
+
+  /* Keep the PWA install banner above the bottom tab bar on mobile. */
+  .pwa-install-banner {
+    bottom: calc(58px + env(safe-area-inset-bottom, 0px) + 12px) !important;
+  }
+
+  .main-content {
+    padding: 16px 14px calc(58px + 16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .page-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .page-header-actions .btn {
+    flex: 1;
+  }
+
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .approval-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .approval-actions .btn {
+    flex: 1;
+  }
+
+  .data-table thead {
+    display: none;
+  }
+
+  .data-table tr {
+    display: block;
+    margin-bottom: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 8px;
+  }
+
+  .data-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px dashed var(--border-subtle);
+  }
+
+  .data-table td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+}
+
+@media (max-width: 1100px) {
+  .grid-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* Task entry forms: a 390px row leaves the input ~220px and truncates the
+   placeholder, so stack the input above its button on phones. */
+@media (max-width: 480px) {
+  .task-form {
+    flex-wrap: wrap;
+  }
+
+  .task-form .input {
+    flex: 1 1 100%;
+  }
+
+  .task-form .btn {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 600px) {
+  .grid-cards {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+
+  /* Agent cards hold a paragraph of text; two columns at 390px is too narrow. */
+  .grid-cards.agents-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.nav-item span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.nav-item svg {
+  flex-shrink: 0;
+}
+
+.bottom-tabs .tab span {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline-start: 2px;
+  padding-inline-end: 2px;
+}
+
+/* ---- Conversations: chat-first + WhatsApp-style list ---- */
+.conv-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.conv-chat,
+.conv-list-card {
+  padding: 0;
+  overflow: visible;
+  position: relative;
+}
+
+.conv-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.conv-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  /* Buttons center their text; the title must sit at the inline start (right in RTL). */
+  text-align: start;
+}
+
+.conv-back-icon {
+  transform: rotate(90deg);
+}
+
+[dir="rtl"] .conv-back-icon {
+  transform: rotate(-90deg);
+}
+
+.conv-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Phones: back + four action buttons leave the title ~1 character. Put the
+   title on its own row under the controls so it stays readable. */
+@media (max-width: 480px) {
+  .conv-header {
+    flex-wrap: wrap;
+  }
+
+  .conv-header .conv-title {
+    order: 1;
+    flex: 1 1 100%;
+  }
+}
+
+.conv-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 12px;
+  height: min(calc(var(--vh, 1vh) * 58), 520px);
+  overflow-y: auto;
+  background: var(--surface-2);
+}
+
+.conv-empty {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 86%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.msg-mine {
+  align-self: flex-end;
+  background: var(--accent-soft);
+}
+
+.msg-agent {
+  align-self: flex-start;
+}
+
+/* Typing indicator shown while a send is in flight (three pulsing dots). */
+.msg-typing {
+  opacity: 0.85;
+}
+
+.typing-dots {
+  display: inline-flex;
+  gap: 3px;
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: 1px;
+}
+
+.typing-dots span {
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+
+.typing-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.typing-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes typing-dot {
+  0%, 60%, 100% { opacity: 0.25; }
+  30% { opacity: 1; }
+}
+
+.msg-who {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.msg-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.msg-sources {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.msg-flash {
+  animation: msg-flash-ring 2.4s ease-out forwards;
+}
+@keyframes msg-flash-ring {
+  0% { box-shadow: var(--focus-ring); border-color: var(--accent); }
+  70% { box-shadow: var(--focus-ring); border-color: var(--accent); }
+  100% { box-shadow: none; border-color: var(--border); }
+}
+
+.conv-composer {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.conv-toolbar {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.conv-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.conv-toolbar .btn {
+  min-height: 42px;
+  white-space: nowrap;
+}
+
+.conv-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.conv-note {
+  padding: 8px 14px 0;
+}
+
+.conv-empty-note {
+  padding: 18px 14px;
+}
+
+.conv-row {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  position: relative;
+}
+
+.conv-row:last-child {
+  border-bottom: 0;
+}
+
+.conv-row-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+  width: 100%;
+}
+
+.conv-row-btn:hover {
+  background: var(--surface-2);
+}
+
+.conv-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.conv-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.conv-title-line {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conv-preview,
+.conv-snippet {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conv-mark {
+  background: var(--tint-warning);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 0 1px;
+  font-weight: 800;
+}
+
+.conv-time {
+  flex-shrink: 0;
+  align-self: flex-start;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding-top: 2px;
+}
+
+.conv-menu-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.conv-menu-btn {
+  /* 32px visual glyph, 44px touch target (WCAG 2.5.8). */
+  width: 44px;
+  height: 44px;
+  margin-inline-end: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.conv-menu-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.conv-menu {
+  position: absolute;
+  right: 6px;
+  top: calc(100% - 6px);
+  z-index: 25;
+  min-width: 150px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 8px 26px rgba(20, 30, 50, 0.16);
+}
+[dir="rtl"] .conv-menu { left: 6px; right: auto; }
+
+[data-theme="night"] .conv-menu {
+  box-shadow: var(--shadow-card);
+}
+
+.conv-menu button {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.conv-menu button:hover {
+  background: var(--surface-2);
+}
+
+.conv-menu button.danger {
+  color: var(--danger);
+}
+
+.conv-rename-form {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.conv-rename-row {
+  padding: 8px 12px;
+}
+
+@media (max-width: 768px) {
+  .conv-messages {
+    height: calc(var(--vh, 1vh) * 100 - 56px - 58px - 150px);
+    min-height: 260px;
+  }
+
+}
+
+/* ---- Collapsed per-reply sources ---- */
+.msg-sources-wrap {
+  margin-top: 4px;
+}
+
+.msg-sources-toggle {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.msg-sources-toggle:hover,
+.msg-sources-toggle[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+/* ---- Immersive chat (mobile): tab bar and page header hidden, chat fills the screen ---- */
+@media (max-width: 768px) {
+  .app-shell.chat-immersive {
+    /* --app-h comes from JS (src/viewportHeight.ts): vh can be 0 in the Android WebView shell. */
+    height: var(--app-h, calc(var(--vh, 1vh) * 100));
+    min-height: 0;
+  }
+
+  .app-shell.chat-immersive .bottom-tabs,
+  .app-shell.chat-immersive .page-header {
+    display: none;
+  }
+
+  .app-shell.chat-immersive .workspace-body {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .app-shell.chat-immersive .main-content {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    padding-top: 8px;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .app-shell.chat-immersive .conv-view {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .app-shell.chat-immersive .conv-chat {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .app-shell.chat-immersive .conv-messages {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+  }
+}
+
+.nav-recent span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-sub {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.conv-new-btn,
+.nav-new-chat {
+  font-weight: 800;
+}
+
+/* Chat attachments (multimodal B) */
+.attach-btn {
+  flex-shrink: 0;
+}
+.attach-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #d8dbe2);
+  background: var(--card, #fff);
+  font-size: 12px;
+  color: var(--ink, #1c2333);
+}
+.attach-chip-error {
+  border-color: var(--danger, #c0392b);
+}
+.attach-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.attach-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 120px;
+}
+.attach-status {
+  font-size: 11px;
+  opacity: 0.7;
+}
+.attach-status-error {
+  color: var(--danger, #c0392b);
+  opacity: 1;
+}
+.attach-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.6;
+  padding: 0;
+  position: relative;
+}
+/* Invisible 44px hit area around the 18px glyph (compact chip, generous tap target). */
+.attach-remove::before {
+  content: "";
+  position: absolute;
+  inset: -13px;
+}
+.attach-retry {
+  border: 1px solid var(--danger, #c0392b);
+  color: var(--danger, #c0392b);
+  background: transparent;
+  border-radius: 6px;
+  padding: 3px 10px;
+  min-height: 24px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.attach-retry:hover {
+  background: var(--danger, #c0392b);
+  color: #fff;
+}
+
+.attach-remove:hover {
+  opacity: 1;
+}
+.msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.msg-attach-img {
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 12px;
+  display: block;
+}
+.msg-attach-loading {
+  width: 120px;
+  height: 90px;
+  background: var(--line, #d8dbe2);
+  animation: attach-pulse 1.2s ease-in-out infinite;
+}
+.msg-attach-doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #d8dbe2);
+  font-size: 12px;
+}
+@keyframes attach-pulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+/* Voice chat (multimodal A): mic in composer, tap-to-play on replies. */
+.voice-mic-btn,
+.voice-play-btn {
+  /* Physical press feedback (hover styles stay subtle on these). */
+  transition: transform 0.08s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.voice-mic-btn:disabled,
+.voice-play-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.voice-mic-btn:not(:disabled):active,
+.voice-play-btn:not(:disabled):active {
+  transform: scale(0.92);
+}
+.voice-mic-recording {
+  background: var(--tint-danger);
+  border-color: var(--danger);
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+.voice-play-btn {
+  min-width: 44px;
+  height: 44px;
+  font-size: 14px;
+  margin-top: 4px;
+  background: transparent;
+  /* .msg is a flex column: without align-self the button stretched to a full-width bar. */
+  align-self: flex-start;
+  gap: 6px;
+  padding: 0 14px;
+}
+.voice-play-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
+@keyframes voice-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 var(--tint-danger); }
+  50% { box-shadow: 0 0 0 6px var(--tint-danger); }
+}
+
+/* ---- Notifications: each paragraph isolates its own direction (no stray leading period in RTL) ---- */
+.notif-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.notif-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.notif-title,
+.notif-body {
+  margin: 0;
+  text-align: start;
+  unicode-bidi: plaintext;
+  overflow-wrap: anywhere;
+}
+
+.notif-title {
+  font-weight: 700;
+}
+
+.notif-body {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.notif-unread .notif-title::before {
+  content: "";
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-end: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.table-wrap[hidden] {
+  display: none;
+}
+
+/* Skip link: off-screen until focused by keyboard. */
+.skip-link {
+  position: fixed;
+  inset-block-start: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 800;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+[dir="rtl"] .skip-link { right: 8px; left: auto; }
+.skip-link:focus {
+  transform: none;
+}
+.main-content:focus {
+  outline: none;
+}
+
+form[data-busy] button[type="submit"] {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* Composer polish: auto-growing textarea */
+.conv-input {
+  resize: none;
+  min-height: 40px;
+  /* B015: 5 lines at line-height 1.45 * 14px (~20.3px) plus 2 * 10px padding. */
+  max-height: 122px;
+  overflow-y: auto;
+  line-height: 1.45;
+}
+
+/* Scroll UX: floating back-to-latest pill */
+.scroll-bottom-btn {
+  position: absolute;
+  bottom: 12px;
+  /* Physical centering: translateX(-50%) flips under RTL with inset-inline-start. */
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #d8dbe2);
+  background: var(--card, #fff);
+  color: var(--ink, #1c2333);
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.15);
+}
+.scroll-bottom-new {
+  background: var(--accent, #1d4ed8);
+  border-color: var(--accent, #1d4ed8);
+  color: #fff;
+}
+
+/* Message actions: copy / retry-failed menu on bubbles */
+.msg {
+  position: relative;
+}
+.msg-actions-wrap {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+[dir="rtl"] .msg-actions-wrap { left: 4px; right: auto; }
+.msg-actions-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 24px glyph footprint, 44px touch target; the bubble's padding absorbs it. */
+  width: 44px;
+  height: 44px;
+  margin: -10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.msg:hover .msg-actions-btn,
+.msg:focus-within .msg-actions-btn,
+.msg-actions-btn[aria-expanded="true"] {
+  opacity: 0.75;
+}
+@media (pointer: coarse) {
+  .msg-actions-btn {
+    opacity: 0.45;
+  }
+}
+
+/* Keyboard focus must reveal the actions button too; opacity 0 still captures
+   clicks and a focused-but-invisible control fails WCAG focus-visible. */
+.msg-actions-btn:focus-visible {
+  /* Later, same specificity as the :focus-within reveal — must win with !important. */
+  opacity: 1 !important;
+}
+.msg-actions-menu {
+  position: absolute;
+  /* Below the grown 44px trigger (was 28px under the old 24px one). */
+  top: 38px;
+  right: -10px;
+  z-index: 20;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle, #d8dbe2);
+  background: var(--card, #fff);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+}
+[dir="rtl"] .msg-actions-menu { left: -10px; right: auto; }
+.msg-actions-menu [role="menuitem"] {
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.msg-actions-menu [role="menuitem"]:hover {
+  background: var(--tint, #eef2ff);
+}
+.msg-actions-menu [role="menuitem"].danger {
+  color: var(--danger, #c0392b);
+}
+.msg-failed {
+  border-color: var(--danger, #c0392b);
+  opacity: 0.8;
+}
+/* Conversation list: active row highlight */
+.conv-row-active .conv-row-btn {
+  background: var(--accent-soft, #eef2ff);
+  box-shadow: inset 3px 0 0 var(--accent, #4a5fc1);
+}
+[dir="rtl"] .conv-row-active .conv-row-btn {
+  box-shadow: inset -3px 0 0 var(--accent, #4a5fc1);
+}
+
+/* Message thread: day dividers + bubble timestamps */
+.msg-day {
+  align-self: center;
+  margin: 8px 0 2px;
+  /* Keep the date pill pinned while its day's messages scroll under it. */
+  position: sticky;
+  top: 4px;
+  z-index: 2;
+}
+.msg-day-label {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--card, #fff);
+  border: 1px solid var(--border-subtle, #d8dbe2);
+  color: var(--muted, #6b7280);
+  font-size: 12px;
+}
+.msg-time {
+  align-self: flex-end;
+  font-size: 11px;
+  opacity: 0.55;
+}
+
+/* Image lightbox */
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  background: rgb(0 0 0 / 0.85);
+}
+.lightbox-img {
+  max-width: 100%;
+  max-height: calc(var(--vh, 1vh) * 82);
+  border-radius: 8px;
+  object-fit: contain;
+}
+.lightbox-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.15);
+  color: #fff;
+  cursor: pointer;
+}
+[dir="rtl"] .lightbox-close { left: 12px; right: auto; }
+.lightbox-close:hover {
+  background: rgb(255 255 255 / 0.3);
+}
+.lightbox-caption {
+  color: #fff;
+  font-size: 13px;
+  opacity: 0.85;
+}
+.msg-attach-img-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  /* Jump-target flash: animation is crushed above, so keep a longer static ring. */
+  .msg-flash {
+    animation: none !important;
+    box-shadow: var(--focus-ring);
+    border-color: var(--accent);
+  }
+}
+
+/* Message-load failure state */
+.conv-load-fail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: auto;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted, #6b7280);
+}
+
+/* Drag-and-drop attachments */
+.conv-chat {
+  position: relative;
+}
+.conv-chat-drop {
+  outline: 2px dashed var(--accent, #4a5fc1);
+  outline-offset: -6px;
+}
+.conv-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(238 242 255 / 0.85);
+  pointer-events: none;
+}
+.conv-drop-hint {
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--card, #fff);
+  border: 1px solid var(--accent, #4a5fc1);
+  color: var(--accent, #4a5fc1);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Auto-width icon button for text feedback (e.g. "copied" state) so it never wraps. */
+.icon-btn-auto {
+  width: auto;
+  min-width: 36px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+/* Search input with inline clear button. */
+.conv-search-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+.conv-search-wrap .conv-search {
+  width: 100%;
+  /* Room for the clear (×) button; also hide the browser's native cancel. */
+  padding-inline-end: 34px;
+}
+
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.conv-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: var(--surface-strong, var(--surface));
+  color: var(--muted, var(--text));
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0;
+}
+[dir="rtl"] .conv-search-clear { left: 8px; right: auto; }
+.conv-search-clear:hover {
+  color: var(--text);
+}
+
+/* Long-message collapse: clamp with a show more/less toggle. */
+.msg-text-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 8;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  /* Fade the clamped tail so a cut-off message reads as truncated, not whole. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 60%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 60%, transparent 100%);
+}
+.msg-more-btn {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  padding: 2px 0;
+  color: var(--accent, var(--text));
+  cursor: pointer;
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+/* Tappable bubble timestamp: same look, button semantics. */
+.msg-time-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.msg-time-btn:hover {
+  text-decoration: underline;
+}
+
+/* Keyboard users get the same affordance as hover (WCAG focus-visible). */
+.msg-time-btn:focus-visible {
+  text-decoration: underline;
+  opacity: 1;
+}
+
+/* Unread badge on conversation rows */
+.conv-unread {
+  flex-shrink: 0;
+  align-self: center;
+  min-inline-size: 20px;
+  block-size: 20px;
+  padding-inline-start: 6px;
+  padding-inline-end: 6px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+/* Unread-run divider inside the message list. */
+.conv-unread-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 2px;
+  color: var(--accent, var(--text));
+  font-size: 11px;
+  font-weight: 700;
+  /* Stays visible below the sticky day pill while the unread run scrolls. */
+  position: sticky;
+  top: 40px;
+  z-index: 1;
+  background: var(--surface-2, var(--surface));
+  padding: 2px 0;
+}
+.conv-unread-divider::before,
+.conv-unread-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--accent, var(--border));
+  opacity: 0.5;
+}
+
+/* Parked-draft indicator on conversation rows (Telegram-style). */
+.conv-draft-prefix {
+  color: var(--accent, var(--text));
+  font-weight: 700;
+}
+
+/* In-conversation search row. */
+.conv-chat-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.conv-chat-search .input {
+  flex: 1;
+  min-width: 0;
+}
+.conv-chat-search-count {
+  font-size: 12px;
+  color: var(--muted, var(--text));
+  white-space: nowrap;
+}
+.icon-btn-on {
+  background: var(--accent-soft, var(--surface));
+  border-color: var(--accent, var(--border-strong));
+}
+
+/* Draft chip on search-hit rows: mirrors the list-row draft signal. */
+.conv-draft-chip {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--accent, var(--border));
+  color: var(--accent, var(--text));
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* Keyboard-active search hit (ArrowUp/ArrowDown in the search box). */
+.conv-hit-active {
+  background: var(--accent-soft, #eef2ff);
+}
+
+/* Elapsed recording time next to the mic stop icon. */
+.voice-mic-timer {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin-inline-start: 6px;
+  color: var(--danger, #c0392b);
+}
+
+/* Visually hidden, screen-reader announced (standard visually-hidden pattern). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Auto-linked URLs inside message bubbles. */
+.msg-link {
+  color: var(--accent, #4a5fc1);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+/* Downloadable document chip on a message (keeps the static chip look). */
+.msg-attach-doc-btn {
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+}
+.msg-attach-doc-btn:hover {
+  border-color: var(--accent, #4a5fc1);
+}
+.msg-attach-doc-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Sidebar labels wrap instead of truncating (AR labels are long at desktop width). */
+.sidebar .nav-item span {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.25;
+}
+.sidebar .nav-item {
+  height: auto;
+}
+
+/* Night theme: the browser-default placeholder (#757575) is 3.79:1 on the dark surface; AA needs 4.5. */
+[data-theme="night"] input::placeholder,
+[data-theme="night"] textarea::placeholder {
+  color: #9aa3b2;
+  opacity: 1;
+}
+
+/* Long placeholders end in an ellipsis instead of being cut off mid-word. */
+.input::placeholder,
+.select::placeholder,
+input::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* text-overflow on the input itself is what ellipsizes a long placeholder. */
+input.input,
+.input,
+input[type="text"],
+input[type="search"] {
+  text-overflow: ellipsis;
+}
+
+/* Windows High Contrast / forced-colors drops box-shadow, so the ring above would vanish. */
+@media (forced-colors: active) {
+  :focus-visible,
+  .input:focus,
+  .select:focus,
+  .textarea:focus {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+/* W4 nit: the install banner must not cover the bottom of the open mobile drawer. */
+body[data-drawer-open] .w8-fab,
+body[data-drawer-open] .pwa-install-banner {
+  display: none !important;
+}
+
+/* W4 P20/P22: tags, contacts list and document filters (additive; W09 below stays last). */
+.tag-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tag-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.contacts-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.contacts-filters .input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.contacts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.contacts-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+.contacts-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tag-editor {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tag-editor .input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+/* Op 10: reviewer step score badge on child task rows. */
+.review-badge {
+  display: inline-block;
+  margin-inline-start: 6px;
+  margin-inline-end: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid currentColor;
+}
+.review-pass { color: #1b6e3c; }
+.review-fail { color: #a32020; }
+/* Foundry from chat: make-this-a-skill row under the chat header */
+.conv-skill-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+/* Polish: topbar fits 390px exactly (was 392), checkboxes/radios reach 24px, chat metadata buttons get a taller hit area. */
+@media (max-width: 480px) {
+  .topbar {
+    padding-inline-start: 6px;
+    padding-inline-end: 6px;
+    gap: 3px;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 24px;
+    height: 24px;
+  }
+  .msg-time-btn,
+  .msg-sources-toggle {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Polish 2: header chip always inside the viewport, tap rows >= 44px, day pill clear of first bubble, review row layout. */
+.msg-day { margin: 8px 0 8px; }
+.review-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+@media (max-width: 480px) {
+  .topbar > * { min-width: 0; }
+  .topbar-brand {
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-side { flex: 0 1 auto; min-width: 0; }
+  .project-pill {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: 28vw;
+    text-overflow: ellipsis;
+  }
+  .user-chip { flex: none; }
+  .msg-more-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline-start: 8px;
+    padding-inline-end: 8px;
+  }
+  .sf-tool-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+  }
+}
+
+/* W15: empty states with a next action (additive; W09 below stays last). */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 12px;
+  text-align: center;
+}
+.empty-state-title {
+  margin: 0;
+  color: var(--text-secondary, #5b6475);
+}
+.empty-state-hint {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* W16: skeleton loaders (CSS only; animation off under reduced motion). */
+.skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 0;
+}
+.skeleton-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-bottom: 1px solid var(--border-subtle, #e3e6ec);
+}
+.skeleton-line {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--bg-elevated, #eef0f4) 25%, var(--border-subtle, #dfe3ea) 50%, var(--bg-elevated, #eef0f4) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.skeleton-line-title { width: 45%; }
+.skeleton-line-body { width: 80%; height: 10px; }
+@keyframes skeleton-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line { animation: none; }
+}
+
+/* W19: inline retry on a failed send (additive; W09 below stays last). */
+.msg-failed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* W26: tasks status filter chips (additive; W09 below stays last). */
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.filter-chip {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: inherit;
+}
+.filter-chip-active {
+  background: var(--tint-info);
+  color: var(--text-primary);
+  border-color: var(--border-strong, var(--border-subtle));
+}
+
+/* P17: per-skill run history panel (additive; W09 below stays last). */
+.skill-history-panel {
+  flex-basis: 100%;
+  margin-top: 8px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--border-subtle);
+}
+.skill-history-row {
+  margin: 4px 0;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+/* W17: offline / unsent indicator above the composer (additive; W09 below stays last). */
+.queue-indicator {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.queue-offline { background: var(--tint-danger); }
+.queue-online { background: var(--tint-info); }
+
+/* Polish 3: task tree gets the full row width instead of a narrow column. */
+.task-tree {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-tree ul {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
+
+/* Nits: no install banner over the login/register card; day pill must not cover bubble text on phones. */
+body.auth-screen .pwa-install-banner {
+  display: none;
+}
+@media (max-width: 480px) {
+  /* Not sticky on phones: a pinned opaque pill hides bubble text and the audio button. */
+  .msg-day {
+    position: static;
+  }
+}
+
+/* W30: admin tables (.table-wrap > table without .data-table) switch to a
+   card layout on narrow screens, mirroring the .data-table rule at 768px so
+   the admin/security panels are usable at 390px. Cells read their label from
+   the data-label attribute (added with this wave). Additive; W09 stays last. */
+@media (max-width: 768px) {
+  .table-wrap > table:not(.data-table) {
+    display: block;
+  }
+  .table-wrap > table:not(.data-table) thead {
+    display: none;
+  }
+  .table-wrap > table:not(.data-table) tbody,
+  .table-wrap > table:not(.data-table) tr {
+    display: block;
+  }
+  .table-wrap > table:not(.data-table) tr {
+    margin-bottom: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 8px;
+  }
+  .table-wrap > table:not(.data-table) td {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px dashed var(--border-subtle);
+  }
+  .table-wrap > table:not(.data-table) td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+}
+
+/* Wave 8: sortable subscriber table headers + pager. */
+.th-sort {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: start;
+  min-height: 24px;
+}
+.th-sort:hover {
+  text-decoration: underline;
+}
+.table-pager {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+.pager-info {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* Long unbroken strings (emails, URLs, identifiers, file names) must wrap inside cards instead of being clipped.
+   overflow-wrap is inherited, so one rule on the content area covers every screen. */
+.main-content {
+  overflow-wrap: anywhere;
+}
+/* Controls keep normal word breaking so short labels such as "Search" never split mid-word. */
+.main-content button,
+.main-content select,
+.main-content input,
+.main-content th {
+  overflow-wrap: normal;
+}
+
+/* Header at 390 px: the brand "A30" was ellipsized to "A..." while a long project name kept its width. The project pill is the flexible part. */
+@media (max-width: 480px) {
+  .topbar-brand {
+    flex: 0 0 auto;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+/* Chat header overflow: desktop keeps the inline buttons, phones keep back / title / new / search
+   and fold the secondary actions into one menu. Written for Chrome 83 (no :has, no logical inset). */
+.conv-more-wrap { position: relative; display: none; }
+.conv-more-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 30;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle, #d8dbe2);
+  background: var(--card, #fff);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+}
+[dir="rtl"] .conv-more-menu { left: 0; right: auto; }
+.conv-more-menu [role="menuitem"] {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+.conv-more-menu [role="menuitem"]:hover,
+.conv-more-menu [role="menuitem"]:focus-visible { background: var(--tint, #eef2ff); }
+@media (max-width: 480px) {
+  .conv-header { gap: 6px; }
+  .conv-header .conv-secondary,
+  .conv-skill-row.conv-secondary { display: none; }
+  .conv-more-wrap { display: block; }
+  /* Room under the last message for the floating Remember bubble (fixed, bottom corner).
+     In a chat the bubble is raised 128px above the viewport bottom (wave8 .w8-fab-raised),
+     so 56px still let it cover the last bubble's time row; 100px clears it with margin. */
+  .conv-messages { padding-bottom: 100px; }
+}
+
+/* Short phone viewport (soft keyboard open / split-screen): the chat gives its whole height to the
+   thread + composer. The class comes from JS (viewportHeight.ts); height media queries are unreliable
+   in the Android WebView (Chrome 83), so none is used here. */
+@media (max-width: 768px) {
+  html.vh-short .app-shell.chat-immersive .topbar { display: none; }
+  html.vh-short .app-shell.chat-immersive .main-content { padding-top: 0; padding-bottom: 0; }
+  html.vh-short .app-shell.chat-immersive .conv-header { padding: 4px 8px; }
+  html.vh-short .app-shell.chat-immersive .conv-header .conv-title { display: none; }
+  html.vh-short .app-shell.chat-immersive .conv-messages { min-height: 0; padding-bottom: 8px; }
+  html.vh-short .app-shell.chat-immersive .conv-composer { padding: 6px 8px; }
+  html.vh-short .app-shell.chat-immersive .conv-chat { overflow: hidden; }
+}
+
+/* Phone feedback (Galaxy A30, dark AR): the topbar showed a plain "A30" brand next to the
+   workspace selector that also reads "A30". Keep only the selector on phones. */
+@media (max-width: 480px) {
+  .topbar-brand { display: none; }
+}
+
+/* Phone feedback: in an open chat the header action buttons (+, search, overflow) sat next
+   to Back; move the group to the far end of the header (left in RTL) on phones. */
+@media (max-width: 480px) {
+  .conv-header .conv-new-btn { margin-inline-start: auto; }
+}
+
+/* Phone feedback: per-memory actions (pin, expiry, edit, history, delete) live in a
+   three-dots menu instead of a button row. Themed with --surface so night mode matches. */
+.mem-more-wrap { position: relative; flex: none; }
+.mem-more-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 30;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+}
+[dir="rtl"] .mem-more-menu { left: 0; right: auto; }
+.mem-more-menu.up { top: auto; bottom: 100%; }
+.mem-more-menu [role="menuitem"] {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+.mem-more-menu [role="menuitem"]:hover,
+.mem-more-menu [role="menuitem"]:focus-visible { background: var(--tint, #eef2ff); }
+.mem-more-menu [role="menuitem"].danger { color: var(--danger); }
+
+/* "قريبًا / Soon" marker: features visible but not functional yet stay on screen,
+   greyed, with a small themed badge, and do nothing on tap (Ali's ask, 2026-12-05). */
+/* The badge sits inline beside the control, never absolute: an absolutely placed
+   badge overlapped the last line of long AI replies (Ali, 2026-12-05). */
+.soon-wrap { display: inline-flex; align-items: center; gap: 4px; }
+.soon-dim { display: inline-block; opacity: 0.55; pointer-events: none; }
+.soon-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Ali (60652841): phones drop the shortcut-help (?) and refresh buttons from the top
+   bar; desktop keeps them. Auto-update (below) replaces the manual refresh. */
+@media (max-width: 480px) {
+  .topbar .refresh-btn,
+  .topbar [aria-haspopup="dialog"] { display: none; }
+}
+
+/* One-shot auto-update note shown while the app reloads onto a new build. Centered via
+   a full-width flex wrapper: physical left/right would break the W11 RTL guard. */
+.update-modal-wrap {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 80;
+}
+.update-modal-backdrop {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  background: rgb(0 0 0 / 0.55);
+}
+.update-modal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 28px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.35);
+}
+.update-modal-title {
+  font-size: 16px;
+}
+
+/* P17: usage guide + help & support screens (additive; W09 below stays last). */
+.guide-screen, .support-screen { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
+.guide-note, .support-intro { margin: 0; font-size: 13px; color: var(--text-secondary); }
+.guide-search { width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); color: inherit; font-family: inherit; font-size: 14px; }
+.guide-section { border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); padding: 0 12px; }
+.guide-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; cursor: pointer; font-weight: 700; }
+.guide-summary-count { font-size: 12px; color: var(--text-secondary); }
+.guide-purpose { margin: 0 0 8px; font-size: 13px; color: var(--text-secondary); }
+.guide-items { list-style: none; margin: 0; padding: 0 0 8px; display: flex; flex-direction: column; gap: 10px; }
+.guide-item-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.guide-item-fn { font-size: 13px; margin-top: 2px; }
+.guide-item-note { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+.guide-empty, .support-empty { font-size: 14px; color: var(--text-secondary); }
+.support-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.support-link { display: flex; flex-direction: column; gap: 2px; min-height: 44px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); color: inherit; text-decoration: none; }
+.support-link-label { font-weight: 700; font-size: 14px; }
+.support-link-value { font-size: 13px; color: var(--text-secondary); }
+
+/* The floating Remember button (.w8-fab, fixed, ~40px tall) sat on top of the last cards of every
+   page. Reserve room under the content so the page can scroll clear of it. The chat screen
+   (chat-immersive) is excluded: it raises the button above the composer instead.
+   (additive; W09 below stays last). */
+.app-shell:not(.chat-immersive) .main-content {
+  padding-bottom: 72px;
+}
+@media (max-width: 768px) {
+  .app-shell:not(.chat-immersive) .main-content {
+    padding-bottom: calc(58px + 16px + 56px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Pinned-conversation marker is an SVG (no emoji font needed) (additive; W09 below stays last). */
+.conv-pin {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-inline-end: 4px;
+  color: var(--accent);
+}
+
+/* W09: touch targets >= 44px on phones (390px). Keep this block last so it
+   wins over the desktop-compact sizes above (WCAG 2.5.5 / 2.5.8). */
+@media (max-width: 480px) {
+  .icon-btn,
+  .icon-btn-auto {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .icon-btn:not(.icon-btn-auto) {
+    width: 44px;
+    height: 44px;
+  }
+  .nav-item,
+  .btn,
+  .page-header-actions .btn,
+  .btn-mini,
+  .conv-back,
+  .conv-toolbar .btn,
+  .attach-retry,
+  .conv-input {
+    min-height: 44px;
+  }
+  .link-btn {
+    min-height: 44px;
+    padding-inline-start: 8px;
+    padding-inline-end: 8px;
+  }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  select {
+    min-height: 44px;
+  }
+  /* prober qa29: avatar must be 44px and the topbar must fit 390px (scrollWidth was 400) */
+  .user-chip {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .topbar {
+    padding-inline-start: 8px;
+    padding-inline-end: 8px;
+    gap: 4px;
+  }
+  .topbar-side {
+    gap: 4px;
+  }
+  .project-pill {
+    min-width: 0;
+  }
+}
+
+/* Tap target: a label around a small checkbox gives it a 44px hit area without enlarging the box. */
+.hit44 { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; cursor: pointer; }
+

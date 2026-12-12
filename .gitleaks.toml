@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exact non-secret test fixture literals in the P9.2 workflow only"
+condition = "AND"
+paths = ['''.*\.github/workflows/p9-2-audit-validation\.yml$''']
+regexTarget = "line"
+regexes = [
+  '''APP_SECRET_KEY=(application_secret_key_1234567890|REPLACE_WITH_RANDOM_SECRET_AT_LEAST_32_CHARACTERS)''',
+  '''OPENAI_API_KEY=sk_test_key_123456789012'''
+]

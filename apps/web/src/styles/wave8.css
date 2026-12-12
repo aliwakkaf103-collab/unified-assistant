@@ -1,0 +1,48 @@
+/* Wave 8 styles. Kept in its own file so global.css (and its last-rule test) stay untouched. */
+.w8-fullpage { min-height: calc(var(--vh, 1vh) * 100); display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg); color: var(--text); }
+.w8-fullpage-card { max-width: 460px; width: 100%; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: var(--space-lg); text-align: center; }
+.w8-fullpage-title { margin: 0 0 8px; font-size: 22px; }
+.w8-fullpage-body { color: var(--text-secondary); margin: 0 0 12px; }
+.w8-fullpage-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+.w8-fullpage-actions .btn { min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; }
+.w8-status { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; margin: 8px 0; }
+.w8-status-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-secondary); flex: none; }
+.w8-status-open .w8-status-dot { background: #1a7f37; }
+.w8-status-frozen .w8-status-dot { background: #b45309; }
+.w8-status-down .w8-status-dot { background: #b42318; }
+.w8-palette-backdrop { align-items: flex-start; padding-top: calc(var(--vh, 1vh) * 12); }
+.w8-palette { max-width: 520px; }
+.w8-palette-list { list-style: none; margin: 8px 0; padding: 0; max-height: calc(var(--vh, 1vh) * 50); overflow-y: auto; }
+.w8-palette-item { padding: 10px 12px; border-radius: 8px; cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.w8-palette-item.is-active { background: var(--bg-elevated); outline: 2px solid var(--accent-primary); }
+.w8-fab { position: fixed; right: 16px; bottom: calc(70px + env(safe-area-inset-bottom, 0px)); z-index: 40; border-radius: 999px; min-height: 40px; padding: 4px 12px; font-size: 0.9rem; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); }
+@media (min-width: 769px) { .w8-fab { bottom: 20px; } }
+/* In a chat the composer owns the bottom edge: lift the button above it and keep it compact so it never covers the composer or the first bubble. */
+.w8-fab.w8-fab-raised { bottom: 128px; right: 10px; opacity: 0.92; }
+[dir="rtl"] .w8-fab { left: 16px; right: auto; }
+[dir="rtl"] .w8-fab.w8-fab-raised { left: 10px; right: auto; }
+.w8-onb-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.w8-onb-step { display: flex; align-items: center; gap: 10px; }
+.w8-onb-step.is-done { color: var(--text-secondary); }
+.w8-onb-mark { width: 20px; text-align: center; flex: none; }
+.w8-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--border-subtle); }
+.w8-stack { display: grid; gap: 16px; margin-top: 16px; }
+.w8-cite-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.w8-cite { background: var(--bg-elevated); border-radius: 8px; padding: 10px; }
+.w8-cite-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-secondary); margin: 6px 0; }
+.w8-print-row { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+/* W33: print. Chrome, buttons, banners and floating controls disappear; content flows on white at full width. */
+@media print {
+  html, body, .app-shell, .workspace-body, .main-content { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; max-width: none !important; width: auto !important; background: #fff !important; color: #000 !important; }
+  .topbar, .sidebar, .bottom-tabs, .drawer-backdrop, .skip-link, .page-header-actions, .w8-fab, .w8-noprint, .banner-dismiss, .modal-backdrop, button, .btn, .icon-btn, input[type="file"], .state-banner { display: none !important; }
+  .main-content { padding: 0 !important; margin: 0 !important; }
+  .card { box-shadow: none !important; border: 1px solid #999 !important; background: #fff !important; break-inside: avoid; }
+  .data-table { width: 100% !important; border-collapse: collapse; }
+  .data-table th, .data-table td { border: 1px solid #999 !important; color: #000 !important; padding: 4px 6px; }
+  .data-table thead { display: table-header-group; }
+  .data-table tr { break-inside: avoid; }
+  .muted-text, .small { color: #333 !important; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 0.8em; }
+  @page { margin: 14mm; }
+}

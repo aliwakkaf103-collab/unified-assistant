@@ -1,0 +1,50 @@
+{"id": "contract-crypto-en-01", "tier": 2, "lang": "en", "input": "price of bitcoin", "mock": "coingecko_btc", "expect": {"output_contains": ["CoinGecko", "fetched"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-crypto-ar-01", "tier": 2, "lang": "ar", "input": "سعر البيتكوين", "mock": "coingecko_btc", "expect": {"output_contains": ["CoinGecko", "fetched"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-fx-en-01", "tier": 2, "lang": "en", "input": "how much is 100 usd to eur", "mock": "erapi_usd_eur", "expect": {"output_contains": ["USD", "EUR", "rate updated"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-outage-01", "tier": 2, "lang": "en", "input": "price of bitcoin", "mock": "outage", "expect": {"clean_handoff": true, "no_raw_error": true}}
+{"id": "contract-weather-en-01", "tier": 2, "lang": "en", "input": "weather in Damascus", "mock": "openmeteo_current", "expect": {"output_contains": ["Open-Meteo", "Damascus", "observed"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-weather-ar-01", "tier": 2, "lang": "ar", "input": "الجو في دمشق", "mock": "openmeteo_current", "expect": {"output_contains": ["Open-Meteo", "Damascus"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-weather-ar-02", "tier": 2, "lang": "ar", "input": "درجه الحراره في دمشق الان", "mock": "openmeteo_current", "expect": {"output_contains": ["Open-Meteo"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-forecast-en-01", "tier": 2, "lang": "en", "input": "weather forecast for Aleppo", "mock": "openmeteo_daily", "expect": {"output_contains": ["Open-Meteo forecast", "Aleppo", "rain chance"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-forecast-ar-01", "tier": 2, "lang": "ar", "input": "طقس الاسبوع في حلب", "mock": "openmeteo_daily", "expect": {"output_contains": ["Open-Meteo forecast", "Aleppo"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-sun-en-01", "tier": 2, "lang": "en", "input": "sunrise in Damascus", "mock": "openmeteo_sun", "expect": {"output_contains": ["sunrise", "sunset", "Open-Meteo"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-sun-ar-01", "tier": 2, "lang": "ar", "input": "متي تشرق الشمس في دمشق", "mock": "openmeteo_sun", "expect": {"output_contains": ["sunrise", "Open-Meteo"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-prayer-en-01", "tier": 2, "lang": "en", "input": "prayer times in Damascus", "mock": "aladhan", "expect": {"output_contains": ["Aladhan", "Fajr", "Maghrib"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-prayer-ar-01", "tier": 2, "lang": "ar", "input": "مواقيت الصلاه في دمشق", "mock": "aladhan", "expect": {"output_contains": ["Aladhan", "Fajr"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-holiday-en-01", "tier": 2, "lang": "en", "input": "next holiday in Syria", "mock": "nager", "expect": {"output_contains": ["Nager.Date", "Christmas"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-wiki-en-01", "tier": 2, "lang": "en", "input": "who is Albert Einstein", "mock": "wikipedia", "expect": {"output_contains": ["Wikipedia", "physicist"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-wiki-ar-01", "tier": 2, "lang": "ar", "input": "من هو ألبرت أينشتاين", "mock": "wikipedia", "expect": {"output_contains": ["Wikipedia"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-news-en-01", "tier": 2, "lang": "en", "input": "news about syria", "mock": "bing_rss", "expect": {"output_contains": ["Bing News", "Test headline one", "not verified"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-news-ar-01", "tier": 2, "lang": "ar", "input": "اخبار عن سوريا", "mock": "bing_rss", "expect": {"output_contains": ["Bing News", "Test headline"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-crypto-en-02", "tier": 2, "lang": "en", "input": "ethereum price", "mock": "coingecko_eth", "expect": {"output_contains": ["CoinGecko", "3,050", "fetched"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-fx-en-02", "tier": 2, "lang": "en", "input": "convert 50 eur to usd", "mock": "erapi_eur_usd", "expect": {"output_contains": ["50 EUR", "USD", "rate updated"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-calc-en-01", "tier": 2, "lang": "en", "input": "25 + 17", "mock": "none", "expect": {"output_contains": ["42"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-calc-en-02", "tier": 2, "lang": "en", "input": "2^10", "mock": "none", "expect": {"output_contains": ["1024"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-percent-en-01", "tier": 2, "lang": "en", "input": "15% of 200", "mock": "none", "expect": {"output_contains": ["30"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-unit-ar-01", "tier": 2, "lang": "ar", "input": "حول 100 كجم الى رطل", "mock": "none", "expect": {"output_contains": [], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-unit-en-02", "tier": 2, "lang": "en", "input": "convert 100 f to c", "mock": "none", "expect": {"output_contains": ["37"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-weekday-en-01", "tier": 2, "lang": "en", "input": "what day is today", "mock": "none", "expect": {"output_contains": [], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-weekday-ar-01", "tier": 2, "lang": "ar", "input": "شو يوم اليوم", "mock": "none", "expect": {"output_contains": [], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-time-en-01", "tier": 2, "lang": "en", "input": "what time is it in Dubai", "mock": "none", "expect": {"output_contains": ["Dubai"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-avg-en-01", "tier": 2, "lang": "en", "input": "average of 10 20 30", "mock": "none", "expect": {"output_contains": ["20"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-tip-en-01", "tier": 2, "lang": "en", "input": "tip 15% on 40", "mock": "none", "expect": {"output_contains": ["46"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-split-en-01", "tier": 2, "lang": "en", "input": "split 100 between 4", "mock": "none", "expect": {"output_contains": ["25"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-bmi-en-01", "tier": 2, "lang": "en", "input": "bmi 70 kg 175 cm", "mock": "none", "expect": {"output_contains": ["BMI", "22.9"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-age-en-01", "tier": 2, "lang": "en", "input": "how old am i if i was born in 2004", "mock": "none", "expect": {"output_contains": ["birthday"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-age-ar-01", "tier": 2, "lang": "ar", "input": "كم عمري اذا ولدت 2004", "mock": "none", "expect": {"output_contains": ["عمرك"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-countdown-ar-01", "tier": 2, "lang": "ar", "input": "كم باقي على عيد الميلاد", "mock": "none", "expect": {"output_contains": ["باقي"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-dur-en-01", "tier": 2, "lang": "en", "input": "how many seconds in an hour", "mock": "none", "expect": {"output_contains": ["3,600"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-between-en-01", "tier": 2, "lang": "en", "input": "days between 2026-01-01 and 2026-02-01", "mock": "none", "expect": {"output_contains": ["31"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-pow-en-01", "tier": 2, "lang": "en", "input": "what is 2 to the power of 10", "mock": "none", "expect": {"output_contains": ["1024"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-holiday-en-02", "tier": 2, "lang": "en", "input": "next holiday in Jordan", "mock": "nager", "expect": {"output_contains": ["Nager.Date", "Christmas"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-unit-en-01b", "tier": 2, "lang": "en", "input": "convert 5 km to miles", "mock": "none", "expect": {"output_contains": ["3.10686", "mi"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-err-place-en-01", "tier": 2, "lang": "en", "input": "weather in zzznotaplace", "mock": "geo_empty", "expect": {"clean_handoff": true, "no_raw_error": true}}
+{"id": "contract-err-place-ar-01", "tier": 2, "lang": "ar", "input": "الجو في زززمكانغيرموجود", "mock": "geo_empty", "expect": {"clean_handoff": true, "no_raw_error": true}}
+{"id": "contract-err-coin-en-01", "tier": 2, "lang": "en", "input": "price of notacoin", "mock": "coingecko_empty", "expect": {"clean_handoff": true, "no_raw_error": true}}
+{"id": "contract-err-wiki-en-01", "tier": 2, "lang": "en", "input": "who is Zzz Qqqnonexistent", "mock": "wikipedia_empty", "expect": {"clean_handoff": true, "no_raw_error": true}}
+{"id": "contract-err-fx-en-01", "tier": 2, "lang": "en", "input": "how much is 100 usd to eur", "mock": "erapi_bad", "expect": {"clean_handoff": true, "no_raw_error": true}}
+{"id": "contract-err-forecast-en-01", "tier": 2, "lang": "en", "input": "weather forecast for zzznotaplace", "mock": "geo_empty", "expect": {"clean_handoff": true, "no_raw_error": true}}
+{"id": "contract-err-sun-en-01", "tier": 2, "lang": "en", "input": "sunrise in zzznotaplace", "mock": "geo_empty", "expect": {"clean_handoff": true, "no_raw_error": true}}
+{"id": "contract-err-holiday-en-01", "tier": 2, "lang": "en", "input": "next holiday in Syria", "mock": "nager_empty", "expect": {"clean_handoff": true, "no_raw_error": true}}
+{"id": "contract-holiday-past-en-01", "tier": 2, "lang": "en", "input": "next holiday in Syria", "mock": "nager_past", "expect": {"output_contains": ["No more public holidays", "Nager.Date"], "western_digits": true, "no_raw_error": true}}
+{"id": "contract-holiday-uae-en-01", "tier": 2, "lang": "en", "input": "public holidays in uae", "mock": "nager", "expect": {"output_contains": ["Next public holidays in AE", "Nager.Date"], "western_digits": true}}

@@ -1,0 +1,19 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app/apps/api:/app/apps/worker:/app/packages/domain:/app/packages/contracts:/app/packages/policies:/app/packages/providers:/app/packages/persona:/app/packages/helpers:/app/packages/jobs:/app/packages/voice
+
+WORKDIR /app
+COPY requirements.txt requirements-constraints.txt /app/
+RUN python -m pip install --upgrade pip && pip install -r /app/requirements.txt -c /app/requirements-constraints.txt
+
+COPY apps/api /app/apps/api
+COPY apps/worker /app/apps/worker
+COPY packages /app/packages
+COPY migrations /app/migrations
+
+RUN useradd --create-home --uid 10001 appuser
+USER 10001:10001
+CMD ["python", "-m", "worker.main"]

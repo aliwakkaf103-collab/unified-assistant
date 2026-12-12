@@ -1,0 +1,29 @@
+fastapi>=0.115.0
+# opentelemetry-api 1.46.0 changed get_logger(); fastapi 0.165.x then fails at app shutdown (seen in CI, prod runs 1.45.3).
+opentelemetry-api<1.46
+uvicorn[standard]>=0.30.0
+pydantic>=2.9.0
+httpx>=0.27.0
+cryptography>=42.0.0
+argon2-cffi>=23.1.0
+python-dotenv>=1.0.0
+# Production PostgreSQL / Redis / Alembic dependencies (optional for local SQLite mode):
+psycopg[binary]>=3.2.0
+psycopg-pool>=3.2.0
+sqlalchemy>=2.0.35
+alembic>=1.13.3
+redis>=5.0.8
+pgvector>=0.3.5
+defusedxml>=0.7.1
+posthog~=8.0
+# PWA icon generation script + its unit test (apps/web/scripts/generate_pwa_icons.py, tests/unit/test_web_pwa.py):
+
+# Document text extraction (apps/worker/worker/documents.py; DOCX uses stdlib zipfile + defusedxml):
+pypdf>=4.0.0
+openpyxl>=3.1.0
+# openapi contract check (scripts/openapi_contract_check.py, tests/unit/test_openapi_contract_check_j06.py):
+PyYAML>=6.0
+# MCP plugin interface (packages/providers/providers/mcp_plugins.py)
+fastmcp>=3.0
+# Telegram voice replies (TTS fallback path in packages/voice):
+edge-tts>=7

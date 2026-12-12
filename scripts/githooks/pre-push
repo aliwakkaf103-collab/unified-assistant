@@ -1,0 +1,8 @@
+#!/bin/sh
+# I03 pre-push hook. Install once:  git config core.hooksPath 01_Projects/A30_AI_Executive/Implementation/AI-Platform/scripts/githooks
+# Blocks a push whose added lines look like credentials. Bypass (consciously): git push --no-verify
+root="$(git rev-parse --show-toplevel)"
+script="$root/01_Projects/A30_AI_Executive/Implementation/AI-Platform/scripts/secret_scan.py"
+range="@{u}..HEAD"
+git rev-parse "@{u}" >/dev/null 2>&1 || range="origin/main..HEAD"
+exec python3 "$script" --range "$range"

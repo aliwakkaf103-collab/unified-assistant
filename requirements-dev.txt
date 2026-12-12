@@ -1,0 +1,9 @@
+# Test/dev-only dependencies. The API never imports Pillow; it is used by
+# tests/unit/test_web_pwa.py and apps/web/scripts/generate_pwa_icons.py.
+# Pillow 13 needs Python >= 3.11 (CI and the prod image use 3.11).
+Pillow>=13.0.0; python_version >= "3.11"
+Pillow>=12.3.0; python_version < "3.11"
+# Coverage and lint (dev only)
+pytest-cov>=5.0
+ruff>=0.6
+pytest-asyncio>=0.23
