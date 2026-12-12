@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from persona.arabizi import candidates as _ar_cands
 from persona.textnorm import normalize_ar
+from jobs.delivery import DeliveryUncertain
 from jobs.migrate import add_column_step, durable_connect, migrate, sql_step
 
 log = logging.getLogger("reminders")
@@ -401,8 +402,14 @@ class Reminders:
                 continue  # another worker (redeploy overlap) owns this occurrence
             try:
                 repeat, ask, due = self.store.info(rid)
-                await send(chat_id, f"❓ {task}" if ask else f"⏰ تذكير: {task}")
-                self.store.note_fired(chat_id, task, self.clock())
+                acknowledged = True
+                try:
+                    await send(chat_id, f"❓ {task}" if ask else f"⏰ تذكير: {task}")
+                except DeliveryUncertain:
+                    acknowledged = False
+                    log.error("reminder acknowledgement and fallback unresolved; automatic resend suppressed")
+                if acknowledged:
+                    self.store.note_fired(chat_id, task, self.clock())
                 if repeat:  # recurring: next slot in the future, same clock time (Damascus has no DST now)
                     mins = every_minutes(repeat)
                     step = timedelta(minutes=mins) if mins else timedelta(days=7 if repeat == "weekly" else 1)
@@ -412,7 +419,8 @@ class Reminders:
                     self.store.reschedule(rid, nxt.timestamp())
                 else:
                     self.store.mark_sent(rid)
-                n += 1
+                if acknowledged:
+                    n += 1
             except Exception as e:  # 6.1.3: stays unsent, retried after a growing hold (not every tick)
                 hold = self.store.note_failure(rid, self.clock())
                 log.error("reminder %s send failed: %s (retry in %.0fs)", rid, type(e).__name__, hold)

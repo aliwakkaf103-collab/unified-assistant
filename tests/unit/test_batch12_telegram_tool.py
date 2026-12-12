@@ -1,3 +1,4 @@
+import io
 import json
 import sys
 import unittest
@@ -16,12 +17,11 @@ from app import telegram_channel as tg  # noqa: E402
 class Batch12(unittest.TestCase):
     def test_link_previews_disabled(self):
         seen = []
-        class R:
-            def read(self, n): return b""
         def fake(req, timeout=0):
-            seen.append(json.loads(req.data)); return R()
+            seen.append(json.loads(req.data))
+            return io.BytesIO(b'{"ok":true,"result":{"message_id":1}}')
         with mock.patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "T"}), mock.patch.object(tg.urllib.request, "urlopen", fake):
-            self.assertTrue(tg._send_part("T", "1", "see https://a.com"))
+            self.assertIs(tg._send_part("T", "1", "see https://a.com"), tg.TelegramDelivery.DELIVERED)
         self.assertEqual(seen[0]["link_preview_options"], {"is_disabled": True})
 
     def test_typing_indicator_best_effort(self):

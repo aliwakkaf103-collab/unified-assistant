@@ -20,6 +20,7 @@ TEST_DB_FILE.close()
 _TEST_DB_URL = f"sqlite:///{TEST_DB_FILE.name}"
 
 from app.db import db_session, init_db  # noqa: E402
+from app.telegram_channel import TelegramDelivery  # noqa: E402
 from app.unified_reminders import UnifiedReminderStore  # noqa: E402
 from worker.main import run_reminder_delivery_safely  # noqa: E402
 
@@ -53,7 +54,11 @@ class TestReminderDeliveryWorker(unittest.TestCase):
             UnifiedReminderStore(c, "ta", "u-ta").add(0, "اشرب مي", now - 5)
             UnifiedReminderStore(c, "tb", "u-tb").add(0, "راجع التقرير", now - 5)
         tg_sent: list[tuple[str, str]] = []
-        with mock.patch("app.telegram_channel.send_telegram_message", lambda cid, text: tg_sent.append((cid, text))):
+        def send(cid, text):
+            tg_sent.append((cid, text))
+            return TelegramDelivery.DELIVERED
+
+        with mock.patch("app.telegram_channel.send_telegram_message", send):
             delivered = run_reminder_delivery_safely()
         self.assertEqual(delivered, 2)
         self.assertEqual(tg_sent, [("555", "⏰ تذكير: اشرب مي")])

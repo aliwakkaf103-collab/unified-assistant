@@ -1022,25 +1022,12 @@ def run_reminder_delivery_safely() -> int | None:
     """Deliver due per-user reminders to their channel: Telegram when the user has
     an active link, else an in-app 'reminder' notification row. Never raises."""
     try:
-        from app.telegram_channel import send_telegram_message
+        from app.telegram_channel import deliver_scheduled_message
         from app.unified_reminders import deliver_due_reminders
 
         async def _send(tenant_id: str, user_id: str, text: str) -> None:
             with db_session(tenant_id=tenant_id) as conn:
-                link = conn.execute(
-                    "SELECT chat_id FROM telegram_links WHERE tenant_id = ? AND user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
-                    (tenant_id, user_id),
-                ).fetchone()
-                if link:
-                    send_telegram_message(str(link["chat_id"]), text)
-                    return
-                conn.execute(
-                    """
-                    INSERT INTO notifications (id, tenant_id, user_id, notification_type, title, body, payload, created_at)
-                    VALUES (?, ?, ?, 'reminder', ?, ?, ?, ?)
-                    """,
-                    (str(uuid4()), tenant_id, user_id, "تذكير", text, "{}", utc_now()),
-                )
+                deliver_scheduled_message(conn, tenant_id, user_id, "reminder", "تذكير", text)
 
         delivered = deliver_due_reminders(_send)
         if delivered:
@@ -1173,6 +1160,7 @@ def run_forever(*, embedded: bool = False) -> None:
     last_supervisor_scan = 0.0
     last_monitors = 0.0
     last_reminder_delivery = 0.0
+    last_brief_delivery = 0.0
     while ew is None or not ew.should_stop():
         had_work = False
         if time.monotonic() - last_gmail_maintenance >= GMAIL_MAINTENANCE_INTERVAL_SECONDS or last_gmail_maintenance == 0.0:
@@ -1196,6 +1184,8 @@ def run_forever(*, embedded: bool = False) -> None:
         if last_reminder_delivery == 0.0 or time.monotonic() - last_reminder_delivery >= REMINDER_DELIVERY_INTERVAL_SECONDS:
             last_reminder_delivery = time.monotonic()
             run_reminder_delivery_safely()
+        if last_brief_delivery == 0.0 or time.monotonic() - last_brief_delivery >= BRIEF_DELIVERY_INTERVAL_SECONDS:
+            last_brief_delivery = time.monotonic()
             run_brief_delivery_safely()
         stamp = getattr(q, "record_worker_heartbeat", None)  # tolerate stub queues
         if callable(stamp):

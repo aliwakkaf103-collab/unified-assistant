@@ -445,3 +445,8 @@ register_telegram(app)
 register_metrics(app)
 register_usage(app)
 register_member_roles(app)  # S08: platform-owner membership role changes with instant revocation
+
+if _web_dist := os.getenv("UNIFIED_WEB_DIST", "").strip():
+    from app.web_bundle import mount_web_bundle
+
+    mount_web_bundle(app, Path(_web_dist))

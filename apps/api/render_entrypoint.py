@@ -23,7 +23,7 @@ def main() -> None:
     migration_url = os.environ.get("MIGRATION_DATABASE_URL", "").strip()
     password = os.environ.get("POSTGRES_APP_PASSWORD", "")
     host = os.environ.get("DB_HOST", "").strip()
-    port = os.environ.get("DB_PORT", "5432").strip()
+    port = os.environ.get("DB_PORT", "").strip()
     database = os.environ.get("DB_NAME", "").strip()
     neon_migration_url = os.environ.get("A30_NEON_MIGRATION_URL", "").strip()
 
@@ -52,10 +52,21 @@ def main() -> None:
     elif not migration_url.startswith(("postgres://", "postgresql://")):
         raise SystemExit("MIGRATION_DATABASE_URL must be a Render PostgreSQL connection string")
 
-    if len(password) < 24 or (not neon_migration_url and (not host or not database)):
+    if len(password) < 24:
         raise SystemExit("Database runtime credentials are incomplete")
 
-    parsed_migration = urlsplit(migration_url)
+    try:
+        parsed_migration = urlsplit(migration_url)
+        url_port = parsed_migration.port
+    except ValueError:
+        raise SystemExit("Invalid migration database URL") from None
+    app_host = app_host or parsed_migration.hostname
+    app_port = app_port or str(url_port or 5432)
+    database = database or unquote(parsed_migration.path.lstrip("/"))
+    if not app_host or not database:
+        raise SystemExit("Database runtime credentials are incomplete")
+    if not app_port.isascii() or not app_port.isdigit() or not 1 <= int(app_port) <= 65535:
+        raise SystemExit("Invalid database port")
     app_netloc = (
         "ai_app_user:"
         + quote(password, safe="")
@@ -68,15 +79,18 @@ def main() -> None:
 
     # Apply schema changes with the managed database owner, then run both
     # API and queue consumer with the restricted ai_app_user role.
-    os.environ["DATABASE_URL"] = migration_url
+    child_env = dict(os.environ, DATABASE_URL=app_url)
+    # Reject incomplete production configuration before changing schema.
+    subprocess.run(
+        [sys.executable, "-c", "from app.config import validate_security_config; validate_security_config()"],
+        cwd="/app", env=child_env, check=True,
+    )
     subprocess.run(
         ["alembic", "-c", "migrations/alembic.ini", "upgrade", "head"],
         cwd="/app",
-        env=os.environ.copy(),
+        env=dict(os.environ, DATABASE_URL=migration_url),
         check=True,
     )
-    os.environ["DATABASE_URL"] = app_url
-    child_env = os.environ.copy()
 
     maintenance_mode = os.environ.get("A30_MAINTENANCE_MODE", "false").lower() in {"1", "true", "yes"}
     # A30_WORKER_DISABLED runs the API alone WITHOUT the API's maintenance 503 (small hosts, mirrors).

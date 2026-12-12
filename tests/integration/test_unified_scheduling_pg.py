@@ -110,9 +110,34 @@ def test_schedulers_with_actual_rls_role(monkeypatch):
         assert deliver_due_briefs(ok) == 1
         assert deliver_due_briefs(ok) == 0
         assert sends == [(b, user)]
+        # An ambiguous external ACK plus failed in-app fallback must not be replayed.
+        from jobs.delivery import DeliveryUncertain
+
+        from app import telegram_channel as tg
+
+        with db_session(tenant_id=b) as conn:
+            UnifiedReminderStore(conn, b, user).add(0, "Synthetic ambiguous reminder", time.time() - 5)
+            UnifiedBriefStore(conn, b, user).set(0, "00:00")
+            conn.execute(
+                "INSERT INTO telegram_links (id, tenant_id, user_id, chat_id, created_at) VALUES (?, ?, ?, '555', now())",
+                (str(uuid4()), b, user),
+            )
+        attempts = []
+
+        def uncertain(*args):
+            attempts.append(args[3])
+            raise DeliveryUncertain("synthetic combined delivery failure")
+
+        with monkeypatch.context() as bad_delivery:
+            bad_delivery.setattr(tg, "deliver_scheduled_message", uncertain)
+            for _ in range(2):
+                assert run_reminder_delivery_safely() == 0
+                assert run_brief_delivery_safely() == 0
+        assert attempts == ["reminder", "brief"]
     finally:
         with db_session(admin, pooled=False) as conn:
             for tenant, ids in users.items():
+                conn.execute("DELETE FROM telegram_links WHERE tenant_id = ?", (tenant,))
                 conn.execute("DELETE FROM notifications WHERE tenant_id = ?", (tenant,))
                 conn.execute("DELETE FROM tenants WHERE id = ?", (tenant,))
                 for user in ids:

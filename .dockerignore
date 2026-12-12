@@ -10,6 +10,7 @@
 **/*.pyc
 **/node_modules
 apps/web/dist
+apps/web/.posthog-sourcemaps
 apps/android
 tests
 docs

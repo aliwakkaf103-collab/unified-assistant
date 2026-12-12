@@ -1,15 +1,11 @@
-# Prepared, NOT applied. No-cost isolated test deployment of the unified
-# assistant on Render free tier. See docs/UNIFIED_TEST_DEPLOYMENT.md for the
-# verified free-term limits (750 instance-hours/month, 15-min idle spin-down,
-# free Postgres expires 30 days after creation).
-#
-# Placeholders to fill after publication: <PUBLIC_REPO_URL>, <BRANCH>.
+# Example only; never applied. Set the intended sanitized revision before use.
+# Free instances sleep, so this is not a reliable scheduler host.
 services:
   - type: web
     name: unified-assistant
     runtime: docker
-    repo: <PUBLIC_REPO_URL>
-    branch: <BRANCH>
+    repo: https://github.com/aliwakkaf103-collab/unified-assistant
+    branch: main
     dockerContext: .
     dockerfilePath: infra/containers/Dockerfile.api
     # render_entrypoint.py already runs the worker loop (reminders/briefs)
@@ -27,10 +23,6 @@ services:
         generateValue: true
       - key: POSTGRES_APP_PASSWORD
         generateValue: true
-      - key: DATABASE_URL
-        fromDatabase:
-          name: unified-assistant-db
-          property: connectionString
       - key: MIGRATION_DATABASE_URL
         fromDatabase:
           name: unified-assistant-db
@@ -45,19 +37,14 @@ services:
         value: gemini
       - key: COOKIE_SECURE
         value: "true"
-
-  - type: web
-    name: unified-assistant-web
-    runtime: static
-    repo: <PUBLIC_REPO_URL>
-    branch: <BRANCH>
-    rootDir: apps/web
-    buildCommand: npm ci && npm run build
-    staticPublishPath: dist
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
+      - key: UNIFIED_WEB_DIST
+        value: /app/web-dist
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false # exact final HTTPS web origin, with no trailing slash
+      - key: PUBLIC_APP_URL
+        sync: false # exact final HTTPS web origin
+      - key: A30_WEB_URL
+        sync: false # exact final HTTPS web origin
 
 databases:
   - name: unified-assistant-db

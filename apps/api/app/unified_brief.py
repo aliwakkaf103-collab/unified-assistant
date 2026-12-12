@@ -16,6 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from jobs.brief import Brief
+from jobs.delivery import DeliveryUncertain
 
 log = logging.getLogger("unified_brief")
 TZ = ZoneInfo("Asia/Damascus")
@@ -103,28 +104,12 @@ def try_answer(conn: Any, tenant_id: str, conversation_id: str, user_id: str | N
 
 
 def _send_factory():
-    from app.telegram_channel import send_telegram_message
+    from app.db import db_session
+    from app.telegram_channel import deliver_scheduled_message
 
     async def _send(tenant_id: str, user_id: str, text: str) -> None:
-        from uuid import uuid4
-
-        from app.db import db_session, utc_now
-
         with db_session(tenant_id=tenant_id) as conn:
-            link = conn.execute(
-                "SELECT chat_id FROM telegram_links WHERE tenant_id = ? AND user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
-                (tenant_id, user_id),
-            ).fetchone()
-            if link:
-                send_telegram_message(str(link["chat_id"]), text)
-                return
-            conn.execute(
-                """
-                INSERT INTO notifications (id, tenant_id, user_id, notification_type, title, body, payload, created_at)
-                VALUES (?, ?, ?, 'brief', ?, ?, ?, ?)
-                """,
-                (str(uuid4()), tenant_id, user_id, "ملخصك اليومي", text, "{}", utc_now()),
-            )
+            deliver_scheduled_message(conn, tenant_id, user_id, "brief", "ملخصك اليومي", text)
 
     return _send
 
@@ -160,6 +145,8 @@ def deliver_due_briefs(send=None, *, weather=None, prayer=None, gold=None, occas
                 # day's brief; the next day remains eligible.
                 asyncio.run(send(tenant_id, user_id, text))
                 sent += 1
+            except DeliveryUncertain:
+                log.error("brief acknowledgement and fallback unresolved; automatic resend suppressed")
             except Exception:
                 if claimed:
                     with db_session(tenant_id=tenant_id) as conn:

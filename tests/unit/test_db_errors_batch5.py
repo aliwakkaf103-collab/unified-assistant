@@ -155,7 +155,7 @@ class TestTelegramSend(unittest.TestCase):
             r = seq[min(len(calls) - 1, len(seq) - 1)]
             if isinstance(r, int):
                 raise urllib.error.HTTPError("u", r, "x", {}, io.BytesIO(b'{"parameters": {"retry_after": 2}}'))
-            return io.BytesIO(b"ok")
+            return io.BytesIO(b'{"ok":true,"result":{"message_id":1}}')
 
         waits = []
         with mock.patch("urllib.request.urlopen", fake):
@@ -163,17 +163,21 @@ class TestTelegramSend(unittest.TestCase):
         return ok, len(calls), waits
 
     def test_ok_first_try(self) -> None:
-        self.assertEqual(self._run(["ok"]), (True, 1, []))
+        from app.telegram_channel import TelegramDelivery as D
+        self.assertEqual(self._run(["ok"]), (D.DELIVERED, 1, []))
 
     def test_429_waits_retry_after_then_succeeds(self) -> None:
-        self.assertEqual(self._run([429, "ok"]), (True, 2, [2.0]))
+        from app.telegram_channel import TelegramDelivery as D
+        self.assertEqual(self._run([429, "ok"]), (D.DELIVERED, 2, [2.0]))
+        self.assertEqual(self._run([429, 429]), (D.REJECTED, 2, [2.0]))
 
-    def test_5xx_retries_once(self) -> None:
-        self.assertEqual(self._run([502, "ok"]), (True, 2, [0.0]))
-        self.assertEqual(self._run([502, 502]), (False, 2, [0.0]))
+    def test_5xx_is_uncertain_and_not_retried(self) -> None:
+        from app.telegram_channel import TelegramDelivery as D
+        self.assertEqual(self._run([502, "ok"]), (D.UNCERTAIN, 1, []))
 
     def test_4xx_not_retried(self) -> None:
-        self.assertEqual(self._run([400, "ok"]), (False, 1, []))
+        from app.telegram_channel import TelegramDelivery as D
+        self.assertEqual(self._run([400, "ok"]), (D.REJECTED, 1, []))
 
 
 class TestAuditNormalization(unittest.TestCase):

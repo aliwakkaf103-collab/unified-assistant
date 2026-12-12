@@ -17,6 +17,7 @@ import os
 import secrets
 import urllib.request
 from collections import OrderedDict
+from enum import Enum
 from typing import Any, Callable
 from uuid import uuid4
 
@@ -44,7 +45,7 @@ BUSY_TEXT = "Too many attempts. Try again in a few minutes."
 NO_PROJECT_TEXT = "Your account has no project yet. Open the A30 app once, then try again."
 NEW_CONV_TEXT = "New conversation started. Your next message opens it. / محادثة جديدة: رسالتك الجاية بتفتحها."
 
-Sender = Callable[[str, str], None]
+Sender = Callable[[str, str], object]
 _seen_updates: "OrderedDict[str, None]" = OrderedDict()
 
 
@@ -136,14 +137,49 @@ def _default_synthesize(text: str) -> bytes | None:
     return audio
 
 
-def send_telegram_message(chat_id: str, text: str) -> None:
-    """Default sender: Bot API sendMessage over HTTPS. Never logs the token or the text."""
+class TelegramDelivery(Enum):
+    DELIVERED = "delivered"
+    REJECTED = "rejected"  # no part acknowledged; a definite local or Telegram rejection
+    UNCERTAIN = "uncertain"  # timeout, unclear reply, or some parts already sent
+
+
+def send_telegram_message(chat_id: str, text: str) -> TelegramDelivery:
+    """Report acknowledgement without retrying an ambiguous or partial delivery."""
     token = _bot_token()
-    if not token:
+    if not token or not text.strip():
+        return TelegramDelivery.REJECTED
+    for i, part in enumerate(split_message(text)):
+        result = _send_part(token, chat_id, part)
+        if result is not TelegramDelivery.DELIVERED:
+            return TelegramDelivery.UNCERTAIN if i else result
+    return TelegramDelivery.DELIVERED
+
+
+def deliver_scheduled_message(conn, tenant_id: str, user_id: str, kind: str, title: str, text: str) -> None:
+    """Send once to a linked bot chat, otherwise file the full content in-app."""
+    from jobs.delivery import DeliveryUncertain
+
+    from app.db import utc_now
+
+    link = conn.execute(
+        "SELECT chat_id FROM telegram_links WHERE tenant_id = ? AND user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
+        (tenant_id, user_id),
+    ).fetchone()
+    result = send_telegram_message(str(link["chat_id"]), text) if link else TelegramDelivery.REJECTED
+    if result is TelegramDelivery.DELIVERED:
         return
-    for part in split_message(text):
-        if not _send_part(token, chat_id, part):
-            return
+    if result is TelegramDelivery.UNCERTAIN:
+        log_event("telegram.scheduled_ack_unknown", notification_type=kind)
+    try:
+        conn.execute(
+            "INSERT INTO notifications (id, tenant_id, user_id, notification_type, title, body, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (str(uuid4()), tenant_id, user_id, kind, title, text, "{}", utc_now()),
+        )
+        conn.commit()
+    except Exception:
+        if result is TelegramDelivery.UNCERTAIN:
+            raise DeliveryUncertain("Telegram acknowledgement unknown and in-app fallback failed") from None
+        raise
 
 
 _AR_NORM = str.maketrans("أإآى", "اايي")
@@ -283,9 +319,9 @@ def send_typing(chat_id: str) -> None:
         log_event("telegram.typing_failed", error_type=type(exc).__name__)
 
 
-def _send_part(token: str, chat_id: str, part: str, sleep=None) -> bool:
-    """Send one part. A 429 waits the time Telegram asks (at most 5 s) and retries once, a 5xx retries once; the status
-    code is logged on failure. Returns False when the part could not be sent."""
+def _send_part(token: str, chat_id: str, part: str, sleep=None) -> TelegramDelivery:
+    """Retry only an explicit 429, once, and never sooner than Retry-After."""
+    import math
     import time
     import urllib.error
 
@@ -294,24 +330,27 @@ def _send_part(token: str, chat_id: str, part: str, sleep=None) -> bool:
     for attempt in (0, 1):
         req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data, headers={"Content-Type": "application/json"}, method="POST")
         try:
-            urllib.request.urlopen(req, timeout=10).read(1024)  # noqa: S310  # nosec B310 - fixed https host
-            return True
+            with urllib.request.urlopen(req, timeout=10) as response:  # noqa: S310  # nosec B310 - fixed HTTPS host
+                body = json.loads(response.read(65536))
+            if body.get("ok") is True and isinstance(body.get("result"), dict) and type(body["result"].get("message_id")) is int:
+                return TelegramDelivery.DELIVERED
+            log_event("telegram.send_uncertain", error_type="missing_acknowledgement")
+            return TelegramDelivery.UNCERTAIN
         except urllib.error.HTTPError as exc:
-            wait = 0.0
-            if exc.code == 429:
+            if exc.code == 429 and attempt == 0:
                 try:
-                    wait = float(json.loads(exc.read(2048)).get("parameters", {}).get("retry_after", 1))
-                except Exception:  # noqa: BLE001
-                    wait = 1.0
-            if attempt == 0 and (exc.code == 429 or exc.code >= 500):
-                sleep(min(5.0, max(0.0, wait)))
-                continue
+                    wait = float(json.loads(exc.read(2048))["parameters"]["retry_after"])
+                except (KeyError, ValueError, TypeError, OSError):
+                    wait = math.inf
+                if 0 < wait <= 5:
+                    sleep(wait)
+                    continue
             log_event("telegram.send_failed", error_type="HTTPError", status=exc.code)
-            return False
-        except Exception as exc:  # noqa: BLE001
-            log_event("telegram.send_failed", error_type=type(exc).__name__)
-            return False
-    return False
+            return TelegramDelivery.REJECTED if exc.code in {400, 401, 403, 404, 429} else TelegramDelivery.UNCERTAIN
+        except Exception as exc:  # noqa: BLE001 - no automatic resend after an uncertain network result
+            log_event("telegram.send_uncertain", error_type=type(exc).__name__)
+            return TelegramDelivery.UNCERTAIN
+    raise AssertionError("unreachable send result")
 
 
 def split_message(text: str, limit: int = MAX_TEXT, max_parts: int = 5) -> list[str]:

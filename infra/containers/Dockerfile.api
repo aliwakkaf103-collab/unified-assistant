@@ -1,3 +1,10 @@
+FROM node:20-alpine AS web_build
+WORKDIR /web
+COPY apps/web/package.json apps/web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY apps/web/ ./
+RUN npm run build
+
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -26,6 +33,7 @@ ENV PATH="/usr/lib/postgresql/16/bin:${PATH}"
 COPY requirements.txt requirements-constraints.txt /app/
 RUN python -m pip install --upgrade pip && pip install -r /app/requirements.txt -c /app/requirements-constraints.txt
 
+COPY --from=web_build /web/dist /app/web-dist
 COPY apps/api /app/apps/api
 COPY apps/worker /app/apps/worker
 COPY packages /app/packages

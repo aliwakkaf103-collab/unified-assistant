@@ -75,7 +75,7 @@ class BootCase(unittest.TestCase):
         self.assertEqual(exit_.code, 0)
         self.assertEqual(self.completed_calls, [NEON])
         self.assertEqual(self.migrate_calls, [], "source must not be touched once the marker is complete")
-        self.assertEqual(self.run_calls[0]["env"]["DATABASE_URL"], NEON, "alembic must run against Neon")
+        self.assertEqual(self.run_calls[1]["env"]["DATABASE_URL"], NEON, "alembic must run against Neon")
         api_env = self.popen_envs[0]
         runtime_url = api_env["DATABASE_URL"]
         self.assertTrue(runtime_url.startswith("postgresql://ai_app_user:"), runtime_url)
@@ -104,7 +104,7 @@ class BootCase(unittest.TestCase):
         exit_ = self._boot()
         self.assertEqual(exit_.code, 0)
         self.assertEqual(self.migrate_calls, [(RENDER, NEON, PW)])
-        self.assertEqual(self.run_calls[0]["env"]["DATABASE_URL"], NEON)
+        self.assertEqual(self.run_calls[1]["env"]["DATABASE_URL"], NEON)
 
     def test_without_neon_render_url_still_required(self) -> None:
         exit_ = self._boot()
@@ -117,8 +117,17 @@ class BootCase(unittest.TestCase):
         os.environ["DB_NAME"] = "a30_ai_platform_db"
         exit_ = self._boot()
         self.assertEqual(exit_.code, 0)
-        self.assertEqual(self.run_calls[0]["env"]["DATABASE_URL"], RENDER)
+        self.assertEqual(self.run_calls[1]["env"]["DATABASE_URL"], RENDER)
         self.assertIn("dpg-abc.render.com", self.popen_envs[0]["DATABASE_URL"])
+
+    def test_without_neon_runtime_derives_host_port_database_and_tls(self) -> None:
+        url = "postgresql://owner:secret@db.example.test:5440/pilot%20db?sslmode=require"
+        os.environ["MIGRATION_DATABASE_URL"] = url
+        self.assertEqual(self._boot().code, 0)
+        asserted = f"postgresql://ai_app_user:{PW}@db.example.test:5440/pilot%20db?sslmode=require"
+        self.assertEqual(self.run_calls[0]["env"]["DATABASE_URL"], asserted)
+        self.assertEqual(self.run_calls[1]["env"]["DATABASE_URL"], url)
+        self.assertEqual(self.popen_envs[0]["DATABASE_URL"], asserted)
 
     def test_invalid_neon_url_rejected(self) -> None:
         os.environ["A30_NEON_MIGRATION_URL"] = "http://not-a-db"
