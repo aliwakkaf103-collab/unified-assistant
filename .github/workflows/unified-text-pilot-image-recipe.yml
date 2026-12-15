@@ -1,0 +1,602 @@
+name: Unified text-only image review
+'on':
+  push:
+    branches: [ci/unified-text-pilot-b653662]
+permissions:
+  contents: read
+concurrency:
+  group: unified-text-pilot-image-review
+  cancel-in-progress: false
+jobs:
+  image:
+    if: >-
+      github.repository == 'aliwakkaf103-collab/unified-assistant' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/ci/unified-text-pilot-b653662'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Build reviewed overlay and smoke the exact image without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=dc6441acdeb41ed7cffb95e406d7ed6bca74a5d9
+          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
+          test "$(git diff --name-status "$base" HEAD | cut -f1)" = A
+          test "$(git diff --name-only "$base" HEAD)" = .github/workflows/unified-text-pilot-image-recipe.yml
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          cat > "$scratch/reviewed.patch" <<'UNIFIED_REVIEWED_PATCH_END'
+          diff --git a/apps/api/app/chat_api.py b/apps/api/app/chat_api.py
+          index e836fa5..f1636c1 100644
+          --- a/apps/api/app/chat_api.py
+          +++ b/apps/api/app/chat_api.py
+          @@ -17,6 +17,7 @@ from uuid import uuid4
+           
+           from fastapi import Depends, Request
+           
+          +from app.config import text_only_pilot
+           from app.db import db_session
+           from app.deps import ApiError, TenantContext, require_chat_user_scope, require_perm
+           from app.envelope import ok_response
+          @@ -38,6 +39,9 @@ def _transcribe_voice(
+               body: VoiceTranscribeRequest,
+               ctx: TenantContext = Depends(require_perm("conversation:write")),
+           ):
+          +    if text_only_pilot():
+          +        raise ApiError(503, "SERVICE_UNAVAILABLE", "Voice is disabled in this text-only pilot")
+          +
+               import base64 as _b64
+           
+               from app.services.voice import record_voice_usage, transcribe_voice_note
+          @@ -78,6 +82,9 @@ def _speak_reply(
+               body: VoiceTtsRequest,
+               ctx: TenantContext = Depends(require_perm("conversation:write")),
+           ):
+          +    if text_only_pilot():
+          +        raise ApiError(503, "SERVICE_UNAVAILABLE", "Voice is disabled in this text-only pilot")
+          +
+               from fastapi import Response
+           
+               from app.services.voice import record_voice_usage, speak_text
+          diff --git a/apps/api/app/config.py b/apps/api/app/config.py
+          index 05d71f1..025fc5c 100644
+          --- a/apps/api/app/config.py
+          +++ b/apps/api/app/config.py
+          @@ -14,6 +14,11 @@ INSECURE_SECRET_KEYS = {
+           }
+           
+           
+          +def text_only_pilot() -> bool:
+          +    """Pilot-only voice fence. Any non-empty value other than false keeps it on."""
+          +    return os.getenv("A30_TEXT_ONLY_PILOT", "").strip().lower() not in {"", "false", "0", "no", "off"}
+          +
+          +
+           @dataclass(frozen=True)
+           class Settings:
+               app_env: str = os.getenv("APP_ENV", "production")
+          diff --git a/apps/api/app/telegram_channel.py b/apps/api/app/telegram_channel.py
+          index 8d95ff0..786e7d1 100644
+          --- a/apps/api/app/telegram_channel.py
+          +++ b/apps/api/app/telegram_channel.py
+          @@ -4,12 +4,13 @@ Flow: a signed-in user asks for a one-time link code, sends `/start CODE` to the
+           Telegram chat id to the user. Linked chats go through the same chat path as the web (`_post_message`), so
+           permissions, usage accounting and retention are identical. Unlinked chats get one fixed refusal and nothing is stored.
+           
+          -The webhook checks the secret header (constant time) before it reads the body, and always answers 200 so
+          -Telegram does not retry. The tenant comes from the webhook URL (`/webhook/{tenant_slug}`), set once with setWebhook.
+          +The webhook checks the secret header (constant time) before it reads the body. Normally it acknowledges accepted updates with HTTP 200 so
+          +Telegram does not retry; an opted-in pilot returns 503 if its claim store is down. The tenant comes from the webhook URL (`/webhook/{tenant_slug}`), set once with setWebhook.
+           Plain HTTPS to the Bot API, no library. Tokens come from TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET only.
+           """
+           from __future__ import annotations
+           
+          +import hashlib
+           import hmac
+           import json
+           import re
+          @@ -25,6 +26,7 @@ from fastapi import Depends, Request
+           from pydantic import BaseModel
+           from starlette.concurrency import run_in_threadpool
+           
+          +from app.config import text_only_pilot
+           from app.db import db_session
+           from app.deps import ApiError, require_perm
+           from app.envelope import ok_response
+          @@ -98,6 +100,9 @@ def _maybe_send_voice(chat_id: str, request_text: str, reply: str, *, user_sent_
+               short link-free answer gets a voice note; exact-use items (links, IDs, long
+               numbers) always ride as text. TTS runs through the injected synthesizer
+               (voice.voice.Voice in production); any failure leaves the text reply only."""
+          +    if text_only_pilot():
+          +        return False
+          +
+               from voice.voice import exact_items, should_speak, speakable, voice_ask
+           
+               asked, _rest, _read = voice_ask(request_text or "")
+          @@ -418,6 +423,69 @@ def secret_ok(header_value: str | None) -> bool:
+               return hmac.compare_digest(header_value.encode(), expected.encode())
+           
+           
+          +_PILOT_UPDATE_TTL_SECONDS = 48 * 60 * 60
+          +
+          +
+          +def _pilot_transition(update: Any, tenant_slug: str, operation: str) -> str:
+          +    """Store only a receipt digest and phase; retry needs the same authenticated body."""
+          +    from redis import Redis
+          +    from redis.exceptions import RedisError
+          +
+          +    update_id = update.get("update_id") if isinstance(update, dict) else None
+          +    if type(update_id) is not int or not 0 <= update_id <= (2**63 - 1):
+          +        return "invalid"
+          +    url = os.getenv("REDIS_URL", "").strip()
+          +    if not url:
+          +        raise ApiError(503, "SERVICE_UNAVAILABLE", "Pilot update store is unavailable")
+          +    digest = hashlib.sha256(json.dumps([tenant_slug, update], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+          +    # pending: receipt stored and no handler admitted; admitted: handler may have acted;
+          +    # complete: handler returned, not proof of an outbound Telegram acknowledgement.
+          +    script = """
+          +    local value = redis.call('GET', KEYS[1])
+          +    local function store(phase)
+          +      redis.call('SET', KEYS[1], ARGV[1] .. ':' .. phase, 'EX', ARGV[3])
+          +      return phase
+          +    end
+          +    if not value then
+          +      if ARGV[2] == 'receive' then return store('pending') end
+          +      return 'missing'
+          +    end
+          +    if string.sub(value, 1, 65) ~= ARGV[1] .. ':' then return 'conflict' end
+          +    local phase = string.sub(value, 66)
+          +    if ARGV[2] == 'start' and phase == 'pending' then return store('admitted') end
+          +    if ARGV[2] == 'finish' and phase == 'admitted' then return store('complete') end
+          +    if phase == 'admitted' then return 'in_doubt' end
+          +    return phase
+          +    """
+          +    try:
+          +        with Redis.from_url(url, decode_responses=True, socket_timeout=1, socket_connect_timeout=1) as client:
+          +            return client.eval(script, 1, f"unified-pilot:telegram:receipt:{update_id}", digest, operation, _PILOT_UPDATE_TTL_SECONDS)
+          +    except (RedisError, ValueError):
+          +        raise ApiError(503, "SERVICE_UNAVAILABLE", "Pilot update store is unavailable") from None
+          +
+          +
+          +def _handle_pilot_update(update: Any, tenant_slug: str, request: Request) -> None:
+          +    phase = _pilot_transition(update, tenant_slug, "receive")
+          +    if phase in {"complete", "invalid"}:
+          +        return
+          +    if phase == "pending":
+          +        phase = _pilot_transition(update, tenant_slug, "start")
+          +    if phase == "complete":
+          +        return
+          +    if phase == "conflict":
+          +        raise ApiError(409, "CONFLICT", "Pilot update does not match its recorded receipt")
+          +    if phase != "admitted":
+          +        log_event("telegram.pilot_turn_needs_reconciliation", receipt_phase=phase)
+          +        raise ApiError(503, "SERVICE_UNAVAILABLE", "Pilot turn needs reconciliation")
+          +    try:
+          +        process_update(update, tenant_slug, request, send_telegram_message)
+          +    except Exception as exc:
+          +        log_event("telegram.pilot_turn_needs_reconciliation", error_type=type(exc).__name__)
+          +        raise ApiError(503, "SERVICE_UNAVAILABLE", "Pilot turn needs reconciliation") from None
+          +    if _pilot_transition(update, tenant_slug, "finish") != "complete":
+          +        raise ApiError(503, "SERVICE_UNAVAILABLE", "Pilot turn needs reconciliation")
+          +
+          +
+           async def _webhook(request: Request, tenant_slug: str):
+               if not secret_ok(request.headers.get(SECRET_HEADER)):
+                   raise ApiError(401, "UNAUTHENTICATED", "Invalid webhook secret")
+          @@ -425,6 +493,9 @@ async def _webhook(request: Request, tenant_slug: str):
+                   update = json.loads((await request.body())[:100_000] or b"{}")
+               except ValueError:
+                   return ok_response(request, {"ok": True})
+          +    if os.getenv("A30_PILOT_DURABLE_TELEGRAM", "").strip().lower() == "true":
+          +        await run_in_threadpool(_handle_pilot_update, update, tenant_slug, request)
+          +        return ok_response(request, {"ok": True})
+               try:
+                   await run_in_threadpool(process_update, update, tenant_slug, request, send_telegram_message)
+               except Exception as exc:  # noqa: BLE001 - Telegram must always get 200
+          @@ -548,6 +619,9 @@ def _non_text(msg: dict[str, Any], tenant_slug: str, send: Sender, request: Requ
+               if not link:
+                   return "ignored"
+               voice = msg.get("voice") or msg.get("audio")
+          +    if text_only_pilot():
+          +        send(chat_id, "هالنسخة التجريبية بتدعم النص بس. / This pilot supports text only.")
+          +        return "text_only_pilot"
+               if isinstance(voice, dict) and voice.get("file_id"):
+                   data = _download_telegram_file(str(voice["file_id"]))
+                   if not data:
+          diff --git a/docs/UNIFIED_PILOT_LOCAL_REVIEW.md b/docs/UNIFIED_PILOT_LOCAL_REVIEW.md
+          new file mode 100644
+          index 0000000..6b2be3d
+          --- /dev/null
+          +++ b/docs/UNIFIED_PILOT_LOCAL_REVIEW.md
+          @@ -0,0 +1,9 @@
+          +# Isolated unified pilot manifest, local review only
+          +
+          +This draft targets published candidate `dc6441acdeb41ed7cffb95e406d7ed6bca74a5d9`. It is not a production replacement or a hosted pilot. The repository and live services are unchanged. Do not use this manifest with any legacy DB, Redis, bot, model project, OAuth grant, account or state. Do not start it where trial credits serve production.
+          +
+          +- The four long-running service groups are same-origin API/web, separate worker, PostgreSQL 16 + pgvector and Redis. The migration job uses the database owner and does not receive application credentials. The API/worker use the restricted `ai_app_user` role. Postgres/Redis are on an internal network, not host ports. API/worker have an outbound path for the approved test bot/model. Database and Redis have distinct persistent test volumes.
+          +- No application is exposed publicly by the manifest. The API binds host loopback. Any later reverse proxy must enforce a private test audience, explicit HTTPS origin and correct forwarding; the only public webhook route should be the exact dedicated test tenant path and keep the app's separate webhook-secret check. Never point a legacy token at this setup. Limit outbound providers where feasible. Do not permit browser/account traffic until access controls are independently checked. Use one API instance and one worker; a Redis receipt stores only the update digest and phase for 48 hours on one dedicated test bot, backed by its own persistent AOF. On a same-body authenticated retry, pending (not admitted) can run, complete is acknowledged without rerunning, and a different body with the same ID is rejected. Admitted but incomplete is held, logged without content, and returns 503 for reconciliation rather than replaying. Unavailable Redis also returns 503. This does not recover an update without redelivery, after receipt expiry or volume loss, or after dispatch admission. A read-only, bounded count from `scripts/pilot_telegram_receipts.py` can flag in-doubt work while the receipt still exists; it reports no identifiers or content. Do not manually reset admitted receipts or use this as exactly-once delivery. An inbound complete receipt is not a Telegram receipt; preserve outbound acknowledgement and reconciliation as a separate gate.
+          +- The manifest will not send registration mail without a verified isolated mail path. Keep email verification/lockdown on; for the synthetic pilot only, independently approve a controlled bootstrap or isolated mail fixture, never turn verification off on the public route or reuse a legacy mail grant. Never embed a real key in a review file or printed configuration; the variable values must come from dedicated secret storage. Confirm the test bot's outbound ACK and actual receipt, not webhook 200 or worker readiness alone. The provider key is for an eligible unbilled project and only synthetic, non-personal prompts; if quota is unavailable, stop without falling back to a billable model.
+          +- Before startup on a selected host: pin base image digests; verify build and image architecture; verify isolated project namespace and volume names; test data restart; verify same-origin HTTPS plus bot reachability; run one synthetic linked tenant, one punctual reminder, one briefs cycle, no repeated outbound delivery and no cross-tenant rows in the separate two-tenant fixture. No skill runner or automatic external integrations in this pilot. Voice input and output are disabled for the pilot, on web and Telegram. Any later voice enablement requires a separate defensive gate proving forwarded audio is rejected or remains untrusted through transcription and dispatch, with no command/tool execution, durable write, or disclosure from inert forwarded-content fixtures.
+          +- Local native-process evidence, not Docker evidence: API+worker+PG16/Redis smoke passed 12 synthetic turns and emitted a worker heartbeat. Separate native PG clusters proved synthetic 0050-to-0054 restore; synthetic destination-state load preserved notes, reminder flags and brief markers without replay. Neither test opens production data or replaces the image, TLS, provider, host or delivery checks.
+          diff --git a/infra/containers/docker-compose.pilot.yml b/infra/containers/docker-compose.pilot.yml
+          new file mode 100644
+          index 0000000..5e4b4bb
+          --- /dev/null
+          +++ b/infra/containers/docker-compose.pilot.yml
+          @@ -0,0 +1,106 @@
+          +# Local review draft. Run only against synthetic data and dedicated pilot credentials.
+          +# The API binds host loopback only; public TLS and audience controls are separate gates.
+          +x-app: &app
+          +  image: ${PILOT_IMAGE:?set an isolated pilot image tag or reviewed digest}
+          +  build:
+          +    context: ../..
+          +    dockerfile: infra/containers/Dockerfile.api
+          +  read_only: true
+          +  cap_drop: [ALL]
+          +  security_opt: [no-new-privileges:true]
+          +  tmpfs: [/tmp:rw,noexec,nosuid,size=64m]
+          +x-env: &env
+          +  APP_ENV: production
+          +  APP_SECRET_KEY: ${PILOT_APP_SECRET:?dedicated pilot app secret required}
+          +  OAUTH_TOKEN_ENCRYPTION_KEY: ${PILOT_ENCRYPTION_KEY:?dedicated pilot encryption key required}
+          +  DATABASE_URL: postgresql://ai_app_user:${PILOT_PG_APP_PASSWORD:?dedicated pilot DB password required}@postgres:5432/pilot
+          +  REDIS_URL: redis://:${PILOT_REDIS_PASSWORD:?dedicated pilot Redis password required}@redis:6379/0
+          +  CORS_ALLOWED_ORIGINS: ${PILOT_HTTPS_ORIGIN:?exact HTTPS pilot origin required}
+          +  PUBLIC_APP_URL: ${PILOT_HTTPS_ORIGIN:?exact HTTPS pilot origin required}
+          +  A30_WEB_URL: ${PILOT_HTTPS_ORIGIN:?exact HTTPS pilot origin required}
+          +  COOKIE_SECURE: 'true'
+          +  MODEL_PROVIDER: gemini
+          +  GEMINI_API_KEY: ${PILOT_GEMINI_API_KEY:?dedicated nonbilling synthetic-only provider project required}
+          +  MODEL_PRICING_JSON: >-
+          +    [{"provider":"gemini","model_id":"gemini-3.5-flash-lite","quality_tier":2,
+          +    "cost_per_1k_in_usd":0.0003,"cost_per_1k_out_usd":0.0025,"avg_latency_ms":600}]
+          +  TELEGRAM_BOT_TOKEN: ${PILOT_TELEGRAM_BOT_TOKEN:?dedicated pilot bot required}
+          +  A30_EMBEDDED_WORKER: 'false'
+          +  A30_TEXT_ONLY_PILOT: 'true'
+          +  A30_PILOT_DURABLE_TELEGRAM: 'true'
+          +  A30_LOCKDOWN: 'true'
+          +  A30_LOCKDOWN_ALLOWED_EMAILS: ${PILOT_TEST_EMAIL:?one verified pilot identity required}
+          +  A30_REQUIRE_REGISTRATION_CODE: 'true'
+          +  DB_POOL_MIN_SIZE: '1'
+          +  DB_POOL_MAX_SIZE: '3'
+          +services:
+          +  postgres:
+          +    image: pgvector/pgvector:pg16
+          +    restart: unless-stopped
+          +    environment:
+          +      POSTGRES_USER: pilot_owner
+          +      POSTGRES_DB: pilot
+          +      POSTGRES_PASSWORD: ${PILOT_PG_OWNER_PASSWORD:?dedicated pilot DB owner password required}
+          +    volumes: [pilot-db:/var/lib/postgresql/data]
+          +    networks: [data]
+          +    healthcheck:
+          +      test: [CMD-SHELL, pg_isready -U pilot_owner -d pilot]
+          +      interval: 5s
+          +      timeout: 4s
+          +      retries: 10
+          +  redis:
+          +    image: redis:7-alpine
+          +    restart: unless-stopped
+          +    command: [redis-server, --appendonly, 'yes', --appendfsync, always, --maxmemory-policy, noeviction, --requirepass, '${PILOT_REDIS_PASSWORD:?dedicated pilot Redis password required}']
+          +    environment:
+          +      REDISCLI_AUTH: ${PILOT_REDIS_PASSWORD:?dedicated pilot Redis password required}
+          +    volumes: [pilot-redis:/data]
+          +    networks: [data]
+          +    healthcheck:
+          +      test: [CMD, redis-cli, ping]
+          +      interval: 5s
+          +      timeout: 4s
+          +      retries: 10
+          +  migrate:
+          +    <<: *app
+          +    command: [alembic, -c, migrations/alembic.ini, upgrade, head]
+          +    environment:
+          +      APP_ENV: production
+          +      DATABASE_URL: postgresql://pilot_owner:${PILOT_PG_OWNER_PASSWORD:?dedicated pilot DB owner password required}@postgres:5432/pilot
+          +      POSTGRES_APP_PASSWORD: ${PILOT_PG_APP_PASSWORD:?dedicated pilot DB password required}
+          +    depends_on:
+          +      postgres: {condition: service_healthy}
+          +    networks: [data]
+          +  api:
+          +    <<: *app
+          +    restart: unless-stopped
+          +    environment:
+          +      <<: *env
+          +      UNIFIED_WEB_DIST: /app/web-dist
+          +      TELEGRAM_WEBHOOK_SECRET: ${PILOT_TELEGRAM_WEBHOOK_SECRET:?dedicated pilot webhook secret required}
+          +      VOICE_DATA_DIR: /tmp/unified-pilot-voice
+          +    ports: ['127.0.0.1:18080:8000']
+          +    depends_on:
+          +      migrate: {condition: service_completed_successfully}
+          +      redis: {condition: service_healthy}
+          +    networks: [data, egress]
+          +    healthcheck:
+          +      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/api/v1/livez",timeout=3)']
+          +      interval: 15s
+          +      timeout: 4s
+          +      retries: 3
+          +  worker:
+          +    <<: *app
+          +    command: [python, -m, worker.main]
+          +    restart: unless-stopped
+          +    environment: *env
+          +    depends_on:
+          +      migrate: {condition: service_completed_successfully}
+          +      redis: {condition: service_healthy}
+          +    networks: [data, egress]
+          +networks:
+          +  data: {internal: true}
+          +  egress: {}
+          +volumes:
+          +  pilot-db: {}
+          +  pilot-redis: {}
+          diff --git a/scripts/pilot_telegram_receipts.py b/scripts/pilot_telegram_receipts.py
+          new file mode 100644
+          index 0000000..32a9289
+          --- /dev/null
+          +++ b/scripts/pilot_telegram_receipts.py
+          @@ -0,0 +1,63 @@
+          +"""Inspect bounded Telegram pilot receipt counts without showing IDs or contents.
+          +
+          +This is an off-line/synthetic review tool, not a way to retry or clear a receipt.
+          +Run with the dedicated pilot Redis URL in PILOT_RECEIPT_REDIS_URL.
+          +"""
+          +from __future__ import annotations
+          +
+          +import json
+          +import os
+          +import re
+          +
+          +from redis import Redis
+          +from redis.exceptions import RedisError
+          +
+          +_PREFIX = 'unified-pilot:telegram:receipt:'
+          +_PHASE = re.compile(r'[0-9a-f]{64}:(pending|admitted|complete)\Z')
+          +
+          +
+          +def summarize(client: Redis, *, limit: int = 500) -> dict:
+          +    """Approximate inspection: Redis SCAN is not a point-in-time snapshot."""
+          +    counts = dict(pending=0, in_doubt=0, complete=0, malformed=0, expired_during_scan=0)
+          +    seen = set()
+          +    capped = False
+          +    cursor = 0
+          +    for _ in range(64):
+          +        cursor, keys = client.scan(cursor=cursor, match=_PREFIX + '*', count=64)
+          +        new = list(dict.fromkeys(k for k in keys if k not in seen))
+          +        remaining = limit - len(seen)
+          +        if len(new) > remaining:
+          +            new = new[:remaining]
+          +            capped = True
+          +        if new:
+          +            seen.update(new)
+          +            for value in client.mget(new):
+          +                if value is None:
+          +                    counts['expired_during_scan'] += 1
+          +                    continue
+          +                match = _PHASE.fullmatch(value)
+          +                phase = match[1] if match else 'malformed'
+          +                counts['in_doubt' if phase == 'admitted' else phase] += 1
+          +        if capped or not cursor:
+          +            break
+          +    else:
+          +        capped = True
+          +    return {'counts': counts, 'partial': capped, 'snapshot': False}
+          +
+          +
+          +def main() -> int:
+          +    url = os.environ.get('PILOT_RECEIPT_REDIS_URL', '').strip()
+          +    try:
+          +        if not url:
+          +            raise ValueError
+          +        with Redis.from_url(url, decode_responses=True, socket_connect_timeout=1, socket_timeout=1) as client:
+          +            report = summarize(client)
+          +    except (RedisError, ValueError):
+          +        print(json.dumps({'error': 'dedicated pilot receipt store unavailable'}))
+          +        return 2
+          +    print(json.dumps(report, sort_keys=True))
+          +    return int(report['partial'] or any(report['counts'][k] for k in ('pending', 'in_doubt', 'malformed', 'expired_during_scan')))
+          +
+          +
+          +if __name__ == '__main__':
+          +    raise SystemExit(main())
+          diff --git a/tests/integration/test_pilot_telegram_restart.py b/tests/integration/test_pilot_telegram_restart.py
+          new file mode 100644
+          index 0000000..d2d5e83
+          --- /dev/null
+          +++ b/tests/integration/test_pilot_telegram_restart.py
+          @@ -0,0 +1,107 @@
+          +"""Opt-in PG/Redis subprocess restart rehearsal with inert updates and synthetic sends only."""
+          +import json
+          +import os
+          +from pathlib import Path
+          +import subprocess
+          +import sys
+          +
+          +import pytest
+          +import redis
+          +from fastapi.testclient import TestClient
+          +
+          +from app import telegram_channel as tg
+          +
+          +FIXTURE = r'''
+          +import json, os, pathlib, sys
+          +from fastapi.testclient import TestClient
+          +from app import telegram_channel as tg
+          +from app.main import app
+          +from app.db import db_session
+          +
+          +path=pathlib.Path(sys.argv[1]); stage=sys.argv[2]
+          +secret=os.environ['TELEGRAM_WEBHOOK_SECRET']
+          +endpoint='/api/v1/channels/telegram/webhook/restart-proof'
+          +fixture={'update_id':22202,'message':{'chat':{'id':101,'type':'private'},'text':'Hello from the synthetic fixture'}}
+          +
+          +def stub(chat_id, content):
+          +    with path.open('a') as f: f.write(json.dumps([chat_id,content])+'\n')
+          +
+          +tg.send_telegram_message=stub
+          +tg.send_typing=lambda *_: None
+          +headers={'X-Telegram-Bot-Api-Secret-Token':secret}
+          +if stage in ('crash-after-receipt','crash-after-admission'):
+          +    crash_id=22204 if stage=='crash-after-receipt' else 22205
+          +    update=dict(fixture,update_id=crash_id)
+          +    assert tg._pilot_transition(update,'restart-proof','receive')=='pending'
+          +    if stage=='crash-after-admission':
+          +        assert tg._pilot_transition(update,'restart-proof','start')=='admitted'
+          +    os._exit(42)
+          +with TestClient(app) as c:
+          +    if stage=='first':
+          +        a={'email':'restart@example.test','password':'9YX!xM3qw2NP#7sB','display_name':'Fixture','tenant_name':'Restart','tenant_slug':'restart-proof'}
+          +        r=c.post('/api/v1/auth/register',json=a); assert r.status_code==201,r.text
+          +        r=c.post('/api/v1/auth/session',json={k:a[k] for k in ('email','password')}); assert r.status_code==200,r.text
+          +        auth={'Authorization':'Bearer '+r.json()['data']['access_token']}
+          +        r=c.post('/api/v1/channels/telegram/link-code',headers=auth); assert r.status_code==201,r.text
+          +        link={'update_id':22201,'message':{'chat':{'id':101,'type':'private'},'text':'/start '+r.json()['data']['code']}}
+          +        assert c.post(endpoint,json=link,headers=headers).status_code==200
+          +        assert c.post(endpoint,json=fixture).status_code==401
+          +        assert c.post(endpoint,json=fixture,headers=headers).status_code==200
+          +        assert c.post(endpoint,json=fixture,headers=headers).status_code==200
+          +    else:
+          +        assert not tg._seen_updates
+          +        assert c.post(endpoint,json=fixture,headers=headers).status_code==(503 if stage=='no-redis' else 200)
+          +        distinct={**fixture,'update_id':22203}
+          +        if stage=='restart':
+          +            recover=dict(fixture,update_id=22204)
+          +            conflict={**recover,'message':{**fixture['message'],'text':'Different inert text'}}
+          +            assert c.post(endpoint,json=conflict,headers=headers).status_code==409
+          +            assert c.post(endpoint,json=recover,headers=headers).status_code==200
+          +            assert c.post(endpoint,json=recover,headers=headers).status_code==200
+          +            assert c.post(endpoint,json=dict(fixture,update_id=22205),headers=headers).status_code==503
+          +        if stage=='no-redis':
+          +            assert c.post(endpoint,json=distinct,headers=headers).status_code==503
+          +        else:
+          +            assert c.post(endpoint,json=distinct,headers=headers).status_code==200
+          +with db_session() as conn:
+          +    tid=str(conn.execute("select id from tenants where slug='restart-proof'").fetchone()['id'])
+          +with db_session(tenant_id=tid) as conn:
+          +    count=conn.execute('select count(*) as n from messages where content = ?', (fixture['message']['text'],)).fetchone()['n']
+          +    assert count == (1 if stage in ('first','no-redis') else 3), (stage,count)
+          +'''
+          +
+          +
+          +def test_webhook_redelivery_after_fresh_python_process(tmp_path):
+          +    db, rurl = os.getenv('PILOT_RESTART_TEST_DB_URL'), os.getenv('PILOT_RESTART_TEST_REDIS_URL')
+          +    if not db or not rurl:
+          +        pytest.skip('requires migrated throwaway PostgreSQL and Redis private Unix sockets')
+          +    assert db.startswith('postgresql://ai_app_user@/') and 'host=/tmp/' in db
+          +    assert rurl.startswith('unix:///tmp/')
+          +    root = Path(__file__).resolve().parents[2]
+          +    paths = ['apps/api','apps/worker',*(f'packages/{x}' for x in ('domain','contracts','policies','providers','persona','helpers','jobs','voice'))]
+          +    env = {'PATH': os.environ['PATH'], 'PYTHONPATH': os.pathsep.join(str(root / p) for p in paths),
+          +           'APP_ENV':'test','MODEL_PROVIDER':'mock','DATABASE_URL':db,'REDIS_URL':rurl,
+          +           'A30_TEXT_ONLY_PILOT':'true','A30_PILOT_DURABLE_TELEGRAM':'true','TELEGRAM_WEBHOOK_SECRET':'fixture-only-no-real-key'}
+          +    log = tmp_path / 'stub-receipts.ndjson'
+          +    def run(stage, **override):
+          +        proc=subprocess.run([sys.executable,'-c',FIXTURE,str(log),stage],cwd=root,env={**env,**override},text=True,capture_output=True,timeout=24)
+          +        assert proc.returncode==(42 if stage.startswith('crash-after-') else 0), proc.stderr[-5500:]
+          +        return len([json.loads(line) for line in log.read_text().splitlines()])
+          +    assert run('first') == 2  # linking + one reply despite same-process retry
+          +    with redis.Redis.from_url(rurl) as r:
+          +        assert 0 < r.ttl('unified-pilot:telegram:receipt:22202') <= tg._PILOT_UPDATE_TTL_SECONDS
+          +    assert run('no-redis',REDIS_URL=f'unix://{tmp_path}/absent.sock?db=0') == 2
+          +    assert run('crash-after-receipt') == 2
+          +    assert run('crash-after-admission') == 2
+          +    assert run('restart') == 4  # one pre-dispatch recovery and one distinct update; no replay after admission
+          +    with redis.Redis.from_url(rurl) as r:
+          +        assert r.get('unified-pilot:telegram:receipt:22204').endswith(b':complete')
+          +        assert r.get('unified-pilot:telegram:receipt:22205').endswith(b':admitted')
+          +    inspection = subprocess.run([sys.executable, str(root / 'scripts/pilot_telegram_receipts.py')],
+          +        env={**env, 'PILOT_RECEIPT_REDIS_URL':rurl}, capture_output=True, text=True, timeout=5)
+          +    assert inspection.returncode==1  # an in-doubt receipt is an actionable finding
+          +    assert json.loads(inspection.stdout)=={'counts':{'complete':4,'pending':0,'in_doubt':1,'malformed':0,'expired_during_scan':0},'partial':False,'snapshot':False}
+          +    assert '22205' not in inspection.stdout and 'synthetic fixture' not in inspection.stdout
+          +    failed = subprocess.run([sys.executable, str(root / 'scripts/pilot_telegram_receipts.py')],
+          +        env={**env, 'PILOT_RECEIPT_REDIS_URL':f'unix://{tmp_path}/absent.sock?db=0'}, capture_output=True, text=True, timeout=5)
+          +    assert failed.returncode==2 and 'unavailable' in failed.stdout and 'absent.sock' not in failed.stdout
+          diff --git a/tests/unit/test_text_only_pilot.py b/tests/unit/test_text_only_pilot.py
+          new file mode 100644
+          index 0000000..9c11a68
+          --- /dev/null
+          +++ b/tests/unit/test_text_only_pilot.py
+          @@ -0,0 +1,60 @@
+          +"""Inert fixtures only. Pilot voice traffic must never reach a provider or chat dispatch."""
+          +from contextlib import contextmanager
+          +from types import SimpleNamespace
+          +from unittest.mock import Mock
+          +
+          +import pytest
+          +
+          +from app import chat_api, telegram_channel as tg
+          +from app.config import text_only_pilot
+          +from app.deps import ApiError
+          +
+          +
+          +def _fail(*_args, **_kwargs):
+          +    pytest.fail('text-only pilot crossed a voice processing boundary')
+          +
+          +
+          +@pytest.mark.parametrize('field,forwarded', [('voice', False), ('voice', True), ('audio', False), ('audio', True)])
+          +def test_inbound_telegram_audio_does_not_download_transcribe_or_dispatch(monkeypatch, field, forwarded):
+          +    monkeypatch.setenv('A30_TEXT_ONLY_PILOT', 'true')
+          +    monkeypatch.setattr(tg, '_seen_updates', {})
+          +    for name in ('_download_telegram_file', '_default_transcribe', '_chat', '_forwarded'):
+          +        monkeypatch.setattr(tg, name, _fail)
+          +
+          +    @contextmanager
+          +    def db_session(*, tenant_id=None):
+          +        response = {'id': 'tenant'} if tenant_id is None else {'id': 'link', 'user_id': 'fixture', 'conversation_id': None}
+          +        yield SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchone=lambda: response))
+          +
+          +    monkeypatch.setattr(tg, 'db_session', db_session)
+          +    msg = {'chat': {'id': 7, 'type': 'private'}, field: {'file_id': 'inert-fixture'}}
+          +    if forwarded:
+          +        msg['forward_origin'] = {'type': 'hidden_user', 'sender_user_name': 'Synthetic fixture', 'date': 1}
+          +    send = Mock()
+          +    update = {'update_id': 1, 'message': msg}
+          +    assert tg.process_update(update, 'pilot', None, send) == 'text_only_pilot'
+          +    assert tg.process_update(update, 'pilot', None, send) == 'ignored'
+          +    send.assert_called_once()
+          +    assert send.call_args.args[0] == '7'
+          +    assert 'supports text only' in send.call_args.args[1]
+          +
+          +
+          +def test_telegram_speech_output_remains_off_even_when_requested(monkeypatch):
+          +    monkeypatch.setenv('A30_TEXT_ONLY_PILOT', 'true')
+          +    monkeypatch.setattr(tg, 'send_telegram_voice', _fail)
+          +    assert tg._maybe_send_voice('7', 'Read aloud', 'Synthetic fixture', user_sent_voice=True, synthesize=_fail) is False
+          +
+          +
+          +@pytest.mark.parametrize('handler', [chat_api._transcribe_voice, chat_api._speak_reply])
+          +def test_web_handlers_fail_before_processing_voice(monkeypatch, handler):
+          +    monkeypatch.setenv('A30_TEXT_ONLY_PILOT', 'true')
+          +    monkeypatch.setattr(chat_api, '_voice_slot', _fail)
+          +    monkeypatch.setattr(chat_api, 'db_session', _fail)
+          +    with pytest.raises(ApiError) as exc:
+          +        handler(None, SimpleNamespace(), None)
+          +    assert 'disabled' in str(exc.value).lower()
+          +
+          +
+          +def test_existing_non_pilot_behavior_is_not_changed_by_unset_flag(monkeypatch):
+          +    monkeypatch.delenv('A30_TEXT_ONLY_PILOT', raising=False)
+          +    assert not text_only_pilot()
+          UNIFIED_REVIEWED_PATCH_END
+          printf '%s  %s\n' 'cadd0c514b6c0576ac3904c80a25dc9158a1d3fd2e7a03d2f6b316d701dc590d' "$scratch/reviewed.patch" | sha256sum -c -
+          mkdir "$scratch/tree"
+          git archive "$base" | tar -xf - -C "$scratch/tree"
+          git -C "$scratch/tree" init -q
+          git -C "$scratch/tree" apply --check "$scratch/reviewed.patch"
+          git -C "$scratch/tree" apply "$scratch/reviewed.patch"
+          git -C "$scratch/tree" add --all
+          test "$(git -C "$scratch/tree" write-tree)" = b653662275f80a5a984d3b90b332e44244cd03d1
+          docker build --progress plain --file "$scratch/tree/infra/containers/Dockerfile.api" \
+            --tag unified-text-pilot-review:local "$scratch/tree"
+          docker image inspect --format 'Local image ID: {{.Id}}' unified-text-pilot-review:local
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            --mount "type=bind,src=$scratch/tree/scripts/unified_acceptance.py,dst=/app/scripts/unified_acceptance.py,readonly" \
+            --env HOME=/tmp --env APP_ENV=development --env MODEL_PROVIDER=mock \
+            --env A30_TEXT_ONLY_PILOT=true --env UNIFIED_WEB_DIST=/app/web-dist \
+            unified-text-pilot-review:local sh -ec 'test -s /app/web-dist/index.html; python /app/scripts/unified_acceptance.py'
