@@ -4,6 +4,8 @@
 Pillow>=13.0.0; python_version >= "3.11"
 Pillow>=12.3.0; python_version < "3.11"
 # Coverage and lint (dev only)
+# 9.0.3 fixes PYSEC-2026-1845. The repository tests use Python 3.10+ syntax.
+pytest>=9.0.3
 pytest-cov>=5.0
 ruff>=0.6
 pytest-asyncio>=0.23

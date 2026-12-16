@@ -126,3 +126,13 @@ async def test_daily_report_needs_no_model():
     a, _ = mk(1, None)  # router would crash if called
     out = await a.try_handle(1, "ابعتلي تقرير يومي عن الذهب الساعة 8 الصبح")
     assert "08:00" in out and a.store.active(1)[0][2] == "daily_report"
+
+
+def test_alert_store_updates_only_runtime_state():
+    store = AlertStore()
+    first = store.add(1, "above", "oz", 2000, 24, "")
+    other = store.add(2, "above", "oz", 2100, 24, "")
+    store.update(first, armed=0, last_fired=12.0)
+    store.update(first, last_day="2026-01-01")
+    assert store.db.execute("SELECT armed,last_fired,last_day,threshold FROM alerts WHERE id=?", (first,)).fetchone() == (0, 12.0, "2026-01-01", 2000.0)
+    assert store.db.execute("SELECT armed,last_fired,last_day,threshold FROM alerts WHERE id=?", (other,)).fetchone() == (1, 0.0, "", 2100.0)

@@ -22,6 +22,11 @@ def has_provenance(attachments) -> bool:
 
 
 def for_history(row) -> str:
+    from app.gmail_draft_chat import HISTORY_MARK, HISTORY_PLACEHOLDER
+
+    items = parse_json_field(row['attachments'], default=[])
+    if isinstance(items, list) and any(isinstance(x, dict) and x.get('type') == HISTORY_MARK for x in items):
+        return HISTORY_PLACEHOLDER
     if row['sender_type'] != 'user' and has_provenance(row['attachments']):
         return PLACEHOLDER
     return str(row['content'])

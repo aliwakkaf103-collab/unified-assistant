@@ -76,8 +76,15 @@ class AlertStore:
         self.db.commit()
         return c.rowcount
 
-    def update(self, aid: int, **kw) -> None:
-        self.db.execute(f"UPDATE alerts SET {', '.join(k + '=?' for k in kw)} WHERE id=?", (*kw.values(), aid))
+    def update(self, aid: int, *, armed: int | None = None, last_fired: float | None = None,
+               last_day: str | None = None) -> None:
+        if armed is None and last_fired is None and last_day is None:
+            return
+        self.db.execute(
+            "UPDATE alerts SET armed=COALESCE(?, armed), last_fired=COALESCE(?, last_fired), "
+            "last_day=COALESCE(?, last_day) WHERE id=?",
+            (armed, last_fired, last_day, aid),
+        )
         self.db.commit()
 
     def sample(self, ts: float, unit: str, price: float) -> None:
