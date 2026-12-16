@@ -460,6 +460,11 @@ def process_update(update: Any, tenant_slug: str, request: Request | None, send:
         return "ignored"
     msg = update.get("message")
     if isinstance(msg, dict) and not isinstance(msg.get("text"), str) and (msg.get("chat") or {}).get("type") == "private" and (msg.get("chat") or {}).get("id") is not None:
+        # A forwarded voice note stays untrusted before any file download or transcription.
+        if _is_forwarded(msg):
+            if _dedupe(update.get("update_id")):
+                return "ignored"
+            return _forwarded(msg, tenant_slug, str(msg["chat"]["id"]), send)
         return _non_text({**msg, "update_id": update.get("update_id")}, tenant_slug, send, request)
     if not isinstance(msg, dict) or not isinstance(msg.get("text"), str):
         return "ignored"
@@ -470,7 +475,7 @@ def process_update(update: Any, tenant_slug: str, request: Request | None, send:
     text = clean_inbound(msg["text"])
     if not text or _dedupe(update.get("update_id")):
         return "ignored"
-    if any(msg.get(k) is not None for k in ("forward_origin", "forward_from", "forward_from_chat", "forward_date")):
+    if _is_forwarded(msg):
         return _forwarded(msg, tenant_slug, chat_id, send)
     with db_session() as conn:
         tenant = conn.execute("SELECT id FROM tenants WHERE slug = ? AND status = 'active'", (tenant_slug,)).fetchone()
@@ -490,7 +495,16 @@ def process_update(update: Any, tenant_slug: str, request: Request | None, send:
     if not link:
         send(chat_id, REFUSAL_TEXT)
         return "refused"
-    return _chat(request, tenant_id, chat_id, dict(link), text, send)
+    sender = msg.get("from")
+    draft_direct = (isinstance(sender,dict) and str(sender.get("id","")) == chat_id and sender.get("is_bot") is False
+                    and not any(msg.get(key) is not None for key in ("sender_chat", "via_bot", "external_reply")))
+    return _chat(request, tenant_id, chat_id, dict(link), text, send, draft_direct=draft_direct)
+
+
+def _is_forwarded(msg: dict[str, Any]) -> bool:
+    return any(msg.get(key) is not None for key in (
+        "forward_origin", "forward_from", "forward_from_chat", "forward_sender_name", "forward_date",
+    )) or msg.get("is_automatic_forward") is True
 
 
 def _forwarded(msg: dict[str, Any], tenant_slug: str, chat_id: str, send: Sender) -> str:
@@ -626,8 +640,10 @@ def _create_linked_conversation(conn: Any, tenant_id: str, user_id: str) -> str 
     return conv_id
 
 
-def _chat(request: Request | None, tenant_id: str, chat_id: str, link: dict[str, Any], text: str, send: Sender, user_sent_voice: bool = False) -> str:
-    from app.conversations_api import _post_message
+def _chat(request: Request | None, tenant_id: str, chat_id: str, link: dict[str, Any], text: str, send: Sender,
+          user_sent_voice: bool = False, *, draft_direct: bool = False) -> str:
+    from app import gmail_draft_chat
+    from app.conversations_api import _post_message, _shared_post_message
     from contracts import MessageCreateRequest
 
     user_id = str(link["user_id"])
@@ -667,24 +683,35 @@ def _chat(request: Request | None, tenant_id: str, chat_id: str, link: dict[str,
     ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, role=Role(m["role"]), correlation_id=str(uuid4()), trace_id=str(uuid4()), access_tier=str((u and u["access_tier"]) or "chat_user"))
     if not text.startswith("/"):
         send_typing(chat_id)
-    phone_reply = _try_phone(ctx, text, request, chat_id)
-    if phone_reply is not None:
-        send(chat_id, phone_reply)
-        return "phone"
+    draft_intent = gmail_draft_chat.action_intent(request, ctx, text, direct_owner_text=draft_direct)
+    if draft_intent is not None and len(text) > MAX_TEXT:
+        send(chat_id, "الطلب أطول من حدّ المعاينة، ما جهّزت شي. / That is too long for a draft preview. Nothing prepared.")
+        return "no_draft_preview"
+    if draft_intent is None:
+        phone_reply = _try_phone(ctx, text, request, chat_id)
+        if phone_reply is not None:
+            send(chat_id, phone_reply)
+            return "phone"
     if len(text) > MAX_TEXT:
         send(chat_id, f"Your message is longer than {MAX_TEXT} characters, so I only read the first part. / رسالتك أطول من {MAX_TEXT} حرف، قريت أولها بس.")
-    resp = _post_message(request, str(conv_id), MessageCreateRequest(content=text[:MAX_TEXT]), ctx)  # type: ignore[arg-type]
+    body = MessageCreateRequest(content=text[:MAX_TEXT])
+    if draft_intent is not None:
+        resp = _shared_post_message(request, str(conv_id), body, ctx, draft_direct=draft_direct, draft_link=str(link["id"]))
+    else:
+        resp = _post_message(request, str(conv_id), body, ctx)  # type: ignore[arg-type]
     try:
         data = json.loads(resp.body)["data"]
         reply = str(data.get("reply_content") or "")
     except Exception:  # noqa: BLE001
         reply = ""
-    reply = calm_reply(reply, text)
+    if draft_intent is None:
+        reply = calm_reply(reply, text)
+        if reply:
+            try:
+                _maybe_send_voice(chat_id, text, reply, user_sent_voice=user_sent_voice)
+            except Exception:
+                pass  # voice is an enhancement; it must never break the text reply
     if reply:
-        try:
-            _maybe_send_voice(chat_id, text, reply, user_sent_voice=user_sent_voice)
-        except Exception:
-            pass  # voice is an enhancement; it must never break the text reply
         send(chat_id, reply)
     return "replied" if reply else "no_reply"
 

@@ -1048,6 +1048,9 @@ def init_db(db_url: str | None = None) -> None:
 
     with db_session(url) as conn:
         conn.executescript(SQLITE_DDL)
+        from app.gmail_draft_review import SQLITE_DDL as GMAIL_DRAFT_REVIEW_DDL
+
+        conn.executescript(GMAIL_DRAFT_REVIEW_DDL)
         # Apply additive compatibility changes to existing local SQLite databases.
         user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "token_version" not in user_columns:

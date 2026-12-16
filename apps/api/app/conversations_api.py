@@ -23,7 +23,7 @@ from app.chat_api import _CHAT_IMAGE_MAX_PER_MESSAGE
 from app.conv_search import EXPAND_PROMPT, parse_expansion, search_conversations
 from app.db import db_session
 from app.untrusted import wrap_untrusted
-from app import verified_source_reply
+from app import gmail_draft_chat, verified_source_reply
 from app.deps import ApiError, TenantContext, require_chat_user_scope, require_perm
 from app.envelope import ok_response
 from app.helpers import (
@@ -931,6 +931,10 @@ def _post_message(
     body: MessageCreateRequest,
     ctx: TenantContext = Depends(require_perm("conversation:write")),
 ):
+    return _shared_post_message(request, conversation_id, body, ctx)
+
+
+def _shared_post_message(request, conversation_id, body, ctx, *, draft_direct=True, draft_link=None):
     conversation_id = require_uuid(conversation_id, "conversation_id")
     reply_payload: dict[str, Any] = {"reply_status": "unavailable"}
     start_buffer()
@@ -943,6 +947,8 @@ def _post_message(
         # unknown id leaves a dangling ref that renders as a broken image/chip.
         for att in body.attachments:
             att_type = att.get("type")
+            if att_type == gmail_draft_chat.HISTORY_MARK:
+                raise ApiError(400, "VALIDATION_ERROR", "Reserved attachment type")
             if att_type == "image":
                 att_id = require_uuid(att.get("attachment_id"), "attachment_id")
                 found = conn.execute(
@@ -965,19 +971,27 @@ def _post_message(
         seq = int(seq_row["max_seq"]) + 1
         msg_id = str(uuid4())
         now = utc_now()
+        draft_preview = gmail_draft_chat.prepare_chat_preview(
+            conn, request, ctx, conversation_id, msg_id, body.content,
+            direct_owner_text=draft_direct, linked_chat=draft_link, has_attachments=bool(body.attachments),
+        )
+        attachments = body.attachments if not draft_preview else [*body.attachments, {"type": gmail_draft_chat.HISTORY_MARK}]
         conn.execute(
             """
             INSERT INTO messages (id, tenant_id, conversation_id, sequence_no, sender_type, sender_id, content, attachments, created_at)
             VALUES (?, ?, ?, ?, 'user', ?, ?, ?, ?)
             """,
-            (msg_id, ctx.tenant_id, conversation_id, seq, ctx.user_id, body.content, json.dumps(body.attachments), now),
+            (msg_id, ctx.tenant_id, conversation_id, seq, ctx.user_id, body.content, json.dumps(attachments), now),
         )
 
         # A30 answers right away: generate the reply and store it as the next
         # message so the client's reload after send shows it immediately.
         reply_failed = False
         try:
-            reply_text, grounding_sources = _generate_chat_reply(conn, ctx.tenant_id, conversation_id, ctx.user_id)
+            if draft_preview:
+                reply_text, grounding_sources = draft_preview.reply, []
+            else:
+                reply_text, grounding_sources = _generate_chat_reply(conn, ctx.tenant_id, conversation_id, ctx.user_id)
         except Exception as reply_exc:
             from providers.llm import LLMQuotaExhausted
 
@@ -1003,12 +1017,15 @@ def _post_message(
                     conversation_id,
                     seq + 1,
                     reply_text,
-                    json.dumps([{"type": "grounding_source", **s} for s in grounding_sources]),
+                    json.dumps(([{"type": gmail_draft_chat.HISTORY_MARK}] if draft_preview else []) +
+                               [{"type": "grounding_source", **s} for s in grounding_sources]),
                     utc_now(),
                 ),
             )
             reply_payload = {"reply_status": "failed" if reply_failed else "sent", "reply_message_id": reply_id, "reply_content": reply_text, "reply_sources": grounding_sources}
-            if not reply_failed and not any(s.get("kind") == verified_source_reply.KIND for s in grounding_sources):
+            if draft_preview and draft_preview.review_id:
+                reply_payload["local_draft_preview"] = {"id": draft_preview.review_id, "route": draft_preview.route, "saved": False}
+            if not draft_preview and not reply_failed and not any(s.get("kind") == verified_source_reply.KIND for s in grounding_sources):
                 # Autotitle and memory extraction call the model again; skip both
                 # when the model just failed so the send itself cannot 500.
                 new_title = maybe_autotitle(conn, ctx.tenant_id, conversation_id, _generate_title_text)
