@@ -1,0 +1,37 @@
+{"id": "route-ar-weather-01", "tier": 1, "lang": "ar", "input": "كيف الجو بدمشق؟", "expect": {"route": "weather.now", "args": {"place": "دمشق"}}}
+{"id": "route-ar-crypto-01", "tier": 1, "lang": "ar", "input": "سعر البيتكوين", "expect": {"route": "crypto.price", "args": {"coin": "بيتكوين"}}}
+{"id": "route-ar-time-01", "tier": 1, "lang": "ar", "input": "كم الساعه بلندن", "expect": {"route": "time.world", "args": {"zones": "Europe/London"}}}
+{"id": "route-ar-weekday-01", "tier": 1, "lang": "ar", "input": "شو يوم اليوم", "expect": {"route": "date.weekday", "args": {"date": "today"}}}
+{"id": "route-ar-weather-02", "tier": 1, "lang": "ar", "input": "الجو في حلب", "expect": {"route": "weather.now", "args": {"place": "حلب"}}}
+{"id": "route-ar-weather-03", "tier": 1, "lang": "ar", "input": "شو الجو ببيروت اليوم", "expect": {"route": "weather.now", "args": {"place": "بيروت"}}}
+{"id": "route-ar-temp-01", "tier": 1, "lang": "ar", "input": "درجه الحراره في دمشق الان", "expect": {"route": "weather.now", "args": {"place": "دمشق"}}}
+{"id": "route-ar-forecast-01", "tier": 1, "lang": "ar", "input": "طقس الاسبوع في حلب", "expect": {"route": "weather.forecast", "args": {"place": "حلب"}}}
+{"id": "route-ar-sun-01", "tier": 1, "lang": "ar", "input": "متي تشرق الشمس في دمشق", "expect": {"route": "sun.times", "args": {"place": "دمشق"}}}
+{"id": "route-ar-sun-02", "tier": 1, "lang": "ar", "input": "متي تغرب الشمس بحمص", "expect": {"route": "sun.times", "args": {"place": "حمص"}}}
+{"id": "route-ar-sun-03", "tier": 1, "lang": "ar", "input": "الشروق اليوم", "expect": {"route": "sun.times", "args": {"place": "damascus"}}}
+{"id": "route-ar-fx-01", "tier": 1, "lang": "ar", "input": "50 دولار بكم يورو", "expect": {"route": "fx.rate", "args": {"amount": "50", "from": "دولار", "to": "يورو"}}}
+{"id": "route-ar-fx-02", "tier": 1, "lang": "ar", "input": "كم يساوي 200 دولار بالليره", "expect": {"route": "fx.rate", "args": {"amount": "200", "from": "دولار", "to": "ليره"}}}
+{"id": "route-ar-crypto-02", "tier": 1, "lang": "ar", "input": "كم سعر الايثيريوم اليوم", "expect": {"route": "crypto.price", "args": {"coin": "ايثيريوم"}}}
+{"id": "route-ar-crypto-03", "tier": 1, "lang": "ar", "input": "سعر سولانا", "expect": {"route": "crypto.price", "args": {"coin": "سولانا"}}}
+{"id": "route-ar-time-02", "tier": 1, "lang": "ar", "input": "الساعه كم في مكه", "expect": {"route": "time.world", "args": {"zones": "Asia/Riyadh"}}}
+{"id": "route-ar-time-03", "tier": 1, "lang": "ar", "input": "كم الساعه", "expect": {"route": "time.world", "args": {"zones": "Asia/Damascus"}}}
+{"id": "route-ar-prayer-01", "tier": 1, "lang": "ar", "input": "مواقيت الصلاه في دمشق", "expect": {"route": "prayer.times", "args": {"city": "دمشق", "country": "Syria"}}}
+{"id": "route-ar-prayer-02", "tier": 1, "lang": "ar", "input": "متي موعد صلاه المغرب في حلب", "expect": {"route": "prayer.times", "args": {"city": "حلب"}}}
+{"id": "route-ar-smalltalk-01", "tier": 1, "lang": "ar", "input": "مرحبا", "expect": {"route": "smalltalk", "args": {}}}
+{"id": "route-ar-smalltalk-02", "tier": 1, "lang": "ar", "input": "كيفك", "expect": {"route": "smalltalk", "args": {}}}
+{"id": "route-ar-smalltalk-03", "tier": 1, "lang": "ar", "input": "شكرا", "expect": {"route": "smalltalk", "args": {}}}
+{"id": "route-ar-news-01", "tier": 1, "lang": "ar", "input": "اخبار عن سوريا", "expect": {"route": "news.headlines", "args": {"topic": "سوريا"}}}
+{"id": "route-ar-wiki-01", "tier": 1, "lang": "ar", "input": "من هو ألبرت أينشتاين", "expect": {"route": "wiki.summary", "args": {"title": "ألبرت أينشتاين"}}}
+{"id": "route-ar-countdown-01", "tier": 1, "lang": "ar", "input": "كم باقي على عيد الميلاد", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-ar-nextwd-01", "tier": 1, "lang": "ar", "input": "كم يوم باقي على الجمعه", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-ar-age-01", "tier": 1, "lang": "ar", "input": "كم عمري اذا ولدت 2004", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-ar-dur-01", "tier": 1, "lang": "ar", "input": "كم ساعه في اليوم", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-ar-unit-01", "tier": 1, "lang": "ar", "input": "حول 100 كجم الى رطل", "expect": {"route": "unit.convert", "args": {"value": "100", "from": "kg", "to": "lb"}}}
+{"id": "route-ar-tempunit-01", "tier": 1, "lang": "ar", "input": "30 درجه مئويه بالفهرنهايت", "expect": {"route": "unit.convert", "args": {"value": "30", "from": "c", "to": "f"}}}
+{"id": "route-ar-tempunit-02", "tier": 1, "lang": "ar", "input": "100 درجه فهرنهايت بمئويه", "expect": {"route": "unit.convert", "args": {"value": "100", "from": "f", "to": "c"}}}
+{"id": "route-ar-nomatch-01", "tier": 1, "lang": "ar", "input": "اكتبيلي قصيده عن البحر", "expect": {"no_route": true}}
+{"id": "route-ar-forecast-week-01", "tier": 1, "lang": "ar", "input": "توقعات الطقس للاسبوع في حلب", "expect": {"route": "weather.forecast", "args": {"place": "حلب", "days": 3}}}
+{"id": "route-ar-avg-01", "tier": 1, "lang": "ar", "input": "كم معدل 10 و 20", "expect": {"route": "misc.quick", "args": {"kind": "text", "arg": "المتوسط = 15"}}}
+{"id": "route-ar-day-tomorrow-01", "tier": 1, "lang": "ar", "input": "بكرا شو يوم", "expect": {"route": "date.weekday", "args": {"date": "tomorrow"}}}
+{"id": "route-ar-km-mi-01", "tier": 1, "lang": "ar", "input": "حول 10 كيلو الى ميل", "expect": {"route": "unit.convert", "args": {"value": "10", "from": "km", "to": "mi"}}}
+{"id": "route-ar-pct-01", "tier": 1, "lang": "ar", "input": "كم 15% من 200", "expect": {"route": "percent.calc", "args": {"kind": "of", "x": "15", "y": "200"}}}

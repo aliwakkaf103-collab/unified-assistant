@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="مساعد شخصي: محادثة وتذكيرات وملخص يومي. A personal assistant: chat, reminders, and a daily brief." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#1e3a5f" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="المساعد" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Noto+Kufi+Arabic:wght@600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+    <script>
+      (function () {
+        // Fonts load without blocking first paint: system fonts show at once (display=swap), web fonts swap in.
+        // Done here (not with an inline onload attribute) so a strict CSP needs no unsafe-hashes.
+        var f = document.createElement("link");
+        f.rel = "stylesheet";
+        f.href = "https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800&family=Noto+Kufi+Arabic:wght@600;700&display=swap";
+        f.media = "print";
+        f.onload = function () { f.media = "all"; };
+        document.head.appendChild(f);
+        try {
+          var t = localStorage.getItem("ai_pref_theme");
+          if (t === "dark") t = "night";
+          if (t === "light") t = "day";
+          if (t !== "day" && t !== "night") {
+            t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day";
+          }
+          var h = document.documentElement;
+          h.setAttribute("data-theme", t);
+          h.classList.add("no-transitions");
+          var l = localStorage.getItem("ai_pref_lang") === "en" ? "en" : "ar";
+          h.lang = l;
+          h.dir = l === "ar" ? "rtl" : "ltr";
+          window.requestAnimationFrame(function () {
+            window.requestAnimationFrame(function () {
+              h.classList.remove("no-transitions");
+            });
+          });
+        } catch (e) {}
+      })();
+    </script>
+    <title>المساعد</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

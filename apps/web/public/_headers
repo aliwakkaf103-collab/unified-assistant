@@ -1,0 +1,6 @@
+# Hashed build assets never change, so the browser can skip the revalidation round trip on repeat visits.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+# Icon file names are not hashed: one day is a safe middle.
+/icons/*
+  Cache-Control: public, max-age=86400

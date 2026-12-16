@@ -1,0 +1,9 @@
+[
+  {
+    "subject": "Example language preference",
+    "memory_type": "profile",
+    "category": "preference",
+    "content": "Use the language of the current conversation by default.",
+    "confidence": 1.0
+  }
+]

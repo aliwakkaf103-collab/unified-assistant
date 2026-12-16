@@ -1,0 +1,48 @@
+{"id": "route-en-weather-01", "tier": 1, "lang": "en", "input": "what's the weather in Damascus", "expect": {"route": "weather.now", "args": {"place": "damascus"}}}
+{"id": "route-en-fx-01", "tier": 1, "lang": "en", "input": "how much is 100 usd to eur", "expect": {"route": "fx.rate", "args": {"amount": "100", "from": "usd", "to": "eur"}}}
+{"id": "route-en-weekday-01", "tier": 1, "lang": "en", "input": "what day is today", "expect": {"route": "date.weekday", "args": {"date": "today"}}}
+{"id": "route-en-nomatch-01", "tier": 1, "lang": "en", "input": "write me a poem about the sea", "expect": {"no_route": true}}
+{"id": "route-en-weather-02", "tier": 1, "lang": "en", "input": "weather in Aleppo today", "expect": {"route": "weather.now", "args": {"place": "aleppo"}}}
+{"id": "route-en-weather-03", "tier": 1, "lang": "en", "input": "temperature in Berlin right now", "expect": {"route": "weather.now", "args": {"place": "berlin"}}}
+{"id": "route-en-forecast-01", "tier": 1, "lang": "en", "input": "weather forecast for Damascus", "expect": {"route": "weather.forecast", "args": {"place": "damascus"}}}
+{"id": "route-en-forecast-02", "tier": 1, "lang": "en", "input": "forecast for Cairo", "expect": {"route": "weather.forecast", "args": {"place": "cairo"}}}
+{"id": "route-en-sun-01", "tier": 1, "lang": "en", "input": "sunrise in Cairo", "expect": {"route": "sun.times", "args": {"place": "cairo"}}}
+{"id": "route-en-sun-02", "tier": 1, "lang": "en", "input": "sunset time today in Riyadh", "expect": {"route": "sun.times", "args": {"place": "riyadh"}}}
+{"id": "route-en-sun-03", "tier": 1, "lang": "en", "input": "sunrise today", "expect": {"route": "sun.times", "args": {"place": "damascus"}}}
+{"id": "route-en-fx-02", "tier": 1, "lang": "en", "input": "convert 50 eur to usd", "expect": {"route": "fx.rate", "args": {"amount": "50", "from": "eur", "to": "usd"}}}
+{"id": "route-en-fx-03", "tier": 1, "lang": "en", "input": "price of usd to try", "expect": {"route": "fx.rate", "args": {"from": "usd", "to": "try"}}}
+{"id": "route-en-crypto-01", "tier": 1, "lang": "en", "input": "ethereum price", "expect": {"route": "crypto.price", "args": {"coin": "ethereum"}}}
+{"id": "route-en-crypto-02", "tier": 1, "lang": "en", "input": "bitcoin in usd", "expect": {"route": "crypto.price", "args": {"coin": "bitcoin"}}}
+{"id": "route-en-time-01", "tier": 1, "lang": "en", "input": "what time is it in Dubai", "expect": {"route": "time.world", "args": {"zones": "Asia/Dubai"}}}
+{"id": "route-en-time-02", "tier": 1, "lang": "en", "input": "time in Tokyo", "expect": {"route": "time.world", "args": {"zones": "Asia/Tokyo"}}}
+{"id": "route-en-time-03", "tier": 1, "lang": "en", "input": "what time is it", "expect": {"route": "time.world", "args": {"zones": "Asia/Damascus"}}}
+{"id": "route-en-prayer-01", "tier": 1, "lang": "en", "input": "prayer times in Amman", "expect": {"route": "prayer.times", "args": {"city": "amman", "country": "Jordan"}}}
+{"id": "route-en-weekday-02", "tier": 1, "lang": "en", "input": "what day is tomorrow", "expect": {"route": "date.weekday", "args": {"date": "tomorrow"}}}
+{"id": "route-en-smalltalk-01", "tier": 1, "lang": "en", "input": "hello", "expect": {"route": "smalltalk", "args": {}}}
+{"id": "route-en-smalltalk-02", "tier": 1, "lang": "en", "input": "how are you", "expect": {"route": "smalltalk", "args": {}}}
+{"id": "route-en-news-01", "tier": 1, "lang": "en", "input": "news about syria", "expect": {"route": "news.headlines", "args": {"topic": "syria"}}}
+{"id": "route-en-holiday-01", "tier": 1, "lang": "en", "input": "next holiday in Syria", "expect": {"route": "holiday.next", "args": {"country": "syria"}}}
+{"id": "route-en-holiday-02", "tier": 1, "lang": "en", "input": "public holidays in UAE", "expect": {"route": "holiday.next", "args": {"country": "uae"}}}
+{"id": "route-en-wiki-01", "tier": 1, "lang": "en", "input": "who is Albert Einstein", "expect": {"route": "wiki.summary", "args": {"title": "Albert Einstein"}}}
+{"id": "route-en-wiki-02", "tier": 1, "lang": "en", "input": "what is photosynthesis", "expect": {"route": "wiki.summary", "args": {"title": "Photosynthesis"}}}
+{"id": "route-en-pow-01", "tier": 1, "lang": "en", "input": "what is 2 to the power of 10", "expect": {"route": "special", "args": {"kind": "pow", "nums": ["2", "10"]}}}
+{"id": "route-en-calc-01", "tier": 1, "lang": "en", "input": "2^10", "expect": {"route": "calc", "args": {"expr": "2^10"}}}
+{"id": "route-en-sq-01", "tier": 1, "lang": "en", "input": "5 squared", "expect": {"route": "special", "args": {"kind": "sq"}}}
+{"id": "route-en-cube-01", "tier": 1, "lang": "en", "input": "7 cubed", "expect": {"route": "special", "args": {"kind": "cube"}}}
+{"id": "route-en-calc-02", "tier": 1, "lang": "en", "input": "25 + 17", "expect": {"route": "calc", "args": {"expr": "25 + 17"}}}
+{"id": "route-en-calc-03", "tier": 1, "lang": "en", "input": "100/4", "expect": {"route": "calc", "args": {"expr": "100/4"}}}
+{"id": "route-en-countdown-01", "tier": 1, "lang": "en", "input": "how many days until christmas", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-en-nextwd-01", "tier": 1, "lang": "en", "input": "how many days until friday", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-en-age-01", "tier": 1, "lang": "en", "input": "how old am i if i was born in 2004", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-en-bmi-01", "tier": 1, "lang": "en", "input": "bmi 70 kg 175 cm", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-en-tip-01", "tier": 1, "lang": "en", "input": "tip 15% on 40", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-en-avg-01", "tier": 1, "lang": "en", "input": "average of 10 20 30", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-en-split-01", "tier": 1, "lang": "en", "input": "split 100 between 4", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-en-dur-01", "tier": 1, "lang": "en", "input": "how many seconds in an hour", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-en-between-01", "tier": 1, "lang": "en", "input": "days between 2026-01-01 and 2026-02-01", "expect": {"route": "misc.quick", "args": {"kind": "text"}}}
+{"id": "route-en-percent-01", "tier": 1, "lang": "en", "input": "15% of 200", "expect": {"route": "percent.calc", "args": {"kind": "of", "x": "15", "y": "200"}}}
+{"id": "route-en-unit-01", "tier": 1, "lang": "en", "input": "convert 5 km to miles", "expect": {"route": "unit.convert", "args": {"value": "5", "from": "km", "to": "mi"}}}
+{"id": "route-en-unit-02", "tier": 1, "lang": "en", "input": "convert 100 f to c", "expect": {"route": "unit.convert", "args": {"value": "100", "from": "f", "to": "c"}}}
+{"id": "route-en-nomatch-02", "tier": 1, "lang": "en", "input": "tell me a long story about dragons", "expect": {"no_route": true}}
+{"id": "route-en-avg-01", "tier": 1, "lang": "en", "input": "what is the average of 10 and 20", "expect": {"route": "misc.quick", "args": {"kind": "text", "arg": "Average = 15"}}}
+{"id": "route-en-day-yesterday-01", "tier": 1, "lang": "en", "input": "what day was yesterday", "expect": {"route": "date.weekday", "args": {"date": "yesterday"}}}

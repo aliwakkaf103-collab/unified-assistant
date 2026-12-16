@@ -1,0 +1,35 @@
+groups:
+  - name: a30_platform_alerts
+    rules:
+      - alert: Api5xxSpike
+        expr: increase(a30_platform_counter_total{metric="http_5xx_total"}[5m]) > 10
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate on A30 API"
+          description: "More than 10 HTTP 5xx errors in 5 minutes."
+
+      - alert: AuthBruteForceRateLimited
+        expr: increase(a30_platform_counter_total{metric="auth_rate_limited_total"}[5m]) > 25
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Authentication rate-limit triggered repeatedly"
+
+      - alert: SocIncidentsSpike
+        expr: increase(a30_platform_counter_total{metric="soc_incidents_created_total"}[15m]) > 3
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Multiple SOC security incidents correlated within 15 minutes"
+
+      - alert: ApiDown
+        expr: up{job="a30_api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A30 API target is unreachable"
