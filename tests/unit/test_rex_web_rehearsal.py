@@ -159,6 +159,52 @@ def test_packaged_entrypoint_fails_closed_when_required_flag_is_missing(configur
     assert 'ModuleNotFoundError' not in result.stderr and 'pilot_vercel.py' not in result.stderr
 
 
+def test_missing_app_environment_refuses_before_probe_or_ordinary_rex_import(configured, tmp_path):
+    dest = tmp_path / 'dedicated-upload'
+    package.prepare(dest)
+    # `configured` is an explicit inert fixture, not a copy of the parent process environment.
+    child_env = {key: value for key, value in configured.items() if key != 'APP_ENV'}
+    check = """
+import os
+import sys
+from unittest.mock import Mock
+
+import psycopg
+
+assert 'APP_ENV' not in os.environ
+ordinary_roots = {'pilot_vercel', 'pilot_ingress', 'app', 'worker', 'providers'}
+ordinary_attempts = []
+
+class RejectOrdinaryRuntime:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.partition('.')[0] in ordinary_roots:
+            ordinary_attempts.append(fullname)
+            raise AssertionError('Ordinary Rex must not be imported')
+
+sys.meta_path.insert(0, RejectOrdinaryRuntime())
+connect = Mock(side_effect=AssertionError('Unexpected database connection'))
+psycopg.connect = connect
+
+import pilot_rehearsal
+
+probe = Mock(side_effect=AssertionError('Unexpected database probe'))
+pilot_rehearsal._probe_database = probe
+try:
+    import pilot_rehearsal_vercel
+except RuntimeError as exc:
+    assert str(exc) == 'The read-only Rex rehearsal requires the explicit staging and Vercel Preview profile'
+else:
+    raise AssertionError('Expected missing APP_ENV to block the dedicated entrypoint')
+probe.assert_not_called()
+connect.assert_not_called()
+assert not ordinary_attempts
+assert not any(name.partition('.')[0] in ordinary_roots for name in sys.modules)
+"""
+    result = subprocess.run([sys.executable, '-B', '-c', check], cwd=dest, env=child_env,
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
 def test_staged_package_contains_only_exact_probe_sources_and_inert_public_assets(tmp_path):
     dest = tmp_path / 'dedicated-upload'
     package.prepare(dest)
