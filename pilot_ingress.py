@@ -1,4 +1,5 @@
 """Host-only Telegram gate. This module sits outside the reviewed Wave 78 app."""
+from contextlib import asynccontextmanager
 import hmac
 import json
 import os
@@ -90,6 +91,29 @@ class PilotIngress:
                                                    "is_automatic_forward", "business_connection_id")))
 
 
+class PilotStartupGate:
+    """Do not serve requests if an adapter skips or fails ASGI startup."""
+
+    def __init__(self, app, state):
+        self.app = app
+        self.state = state
+
+    async def __call__(self, scope, receive, send):
+        if getattr(self.state, "rex_startup_ready", False) is not True:
+            if scope["type"] == "http":
+                body = b'{"error":{"code":"PILOT_NOT_READY","message":"Rex startup has not completed."}}'
+                await send({"type": "http.response.start", "status": 503, "headers": [
+                    (b"content-type", b"application/json"), (b"cache-control", b"no-store"),
+                    (b"content-length", str(len(body)).encode()),
+                ]})
+                await send({"type": "http.response.body", "body": b"" if scope.get("method") == "HEAD" else body})
+                return
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1013})
+                return
+        await self.app(scope, receive, send)
+
+
 # Apply before importing the shared app: both the container and Vercel must
 # enter the same restricted profile, even with conflicting ambient flags.
 _PILOT_FLAGS = {
@@ -116,8 +140,26 @@ def create_app():
     from app.main import app
 
     if not getattr(app.state, "rex_pilot_installed", False):
+        from app.telegram_pilot_pg import require_receipt_schema
+
+        app_lifespan = app.router.lifespan_context
+        app.state.rex_startup_ready = False
+
+        @asynccontextmanager
+        async def pilot_lifespan(instance):
+            instance.state.rex_startup_ready = False
+            require_receipt_schema()
+            async with app_lifespan(instance) as state:
+                instance.state.rex_startup_ready = True
+                try:
+                    yield state
+                finally:
+                    instance.state.rex_startup_ready = False
+
+        app.router.lifespan_context = pilot_lifespan
         app.add_middleware(PilotWebScope)
         app.add_middleware(PilotIngress, owner=os.getenv("A30_PILOT_TELEGRAM_OWNER_ID", ""),
                            secret=os.getenv("TELEGRAM_WEBHOOK_SECRET", ""))
+        app.add_middleware(PilotStartupGate, state=app.state)
         app.state.rex_pilot_installed = True
     return app

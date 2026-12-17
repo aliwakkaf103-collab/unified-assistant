@@ -48,4 +48,4 @@ EXPOSE 8000
 # Start the pilot in locked, text-only mode. No worker, scheduled jobs, account migrations or tools are enabled.
 ENV APP_ENV=production PORT=8000 COOKIE_SECURE=true \
     UNIFIED_WEB_DIST=/app/web-dist
-CMD ["uvicorn", "pilot_ingress:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+CMD ["uvicorn", "pilot_ingress:create_app", "--factory", "--lifespan", "on", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

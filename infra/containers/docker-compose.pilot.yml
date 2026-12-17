@@ -74,7 +74,7 @@ services:
   api:
     <<: *app
     # Pin the reviewed entrypoint also at runtime, not just the image tag.
-    command: [uvicorn, 'pilot_ingress:create_app', --factory, --host, 0.0.0.0, --port, '8000', --no-access-log]
+    command: [uvicorn, 'pilot_ingress:create_app', --factory, --lifespan, 'on', --host, 0.0.0.0, --port, '8000', --no-access-log]
     restart: unless-stopped
     environment:
       <<: *env

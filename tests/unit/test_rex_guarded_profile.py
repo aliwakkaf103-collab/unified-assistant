@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from app import conversations_api as chat, rex_pilot_limits, telegram_channel as telegram, telegram_pilot_pg as ledger
 from app.db import db_session, init_db
 from app.session_state_api import register_session_state
-from pilot_ingress import PilotIngress, create_app
+from pilot_ingress import PilotIngress, PilotStartupGate, create_app
 from pilot_web_scope import PilotWebScope
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +35,7 @@ def test_shared_target_route_matrix(monkeypatch, target):
     monkeypatch.delenv('TELEGRAM_WEBHOOK_SECRET', raising=False)
     monkeypatch.setenv('UNIFIED_WEB_DIST', '/unused-fixture')
     monkeypatch.setitem(sys.modules, 'app.main', SimpleNamespace(app=app))
+    monkeypatch.setattr(ledger, 'require_receipt_schema', lambda: None)
     if target == 'container':
         assert 'pilot_ingress:create_app' in (ROOT/'Dockerfile').read_text()
         selected = create_app()
@@ -44,21 +45,21 @@ def test_shared_target_route_matrix(monkeypatch, target):
         monkeypatch.delitem(sys.modules, 'pilot_vercel', raising=False)
     assert selected is app
     assert create_app() is app
-    assert [m.cls for m in app.user_middleware] == [PilotIngress, PilotWebScope]
+    assert [m.cls for m in app.user_middleware] == [PilotStartupGate, PilotIngress, PilotWebScope]
     assert rex_pilot_limits.private_chat_only()
     assert telegram.text_only_pilot()
     assert os.environ['A30_WORKER_DISABLED'] == 'true'
     assert os.environ['A30_PUBLIC_PROVIDER_LOOKUPS'] == 'false'
     assert os.environ['A30_PILOT_DURABLE_TELEGRAM'] == 'true'
     assert os.environ['A30_PILOT_RECEIPT_STORE'] == 'postgres'
-    client = TestClient(app)
-    assert client.get('/api/v1/auth/session-state').json() == {'data':{'authenticated':False}}
-    from app import session_state_api
-    monkeypatch.setattr(session_state_api, '_has_verifiable_session', lambda r: r.cookies.get('fixture') == 'present')
-    assert client.get('/api/v1/auth/session-state', headers={'Cookie':'fixture=present'}).json() == {'data':{'authenticated':True}}
-    for path in ['/api/v1/devices/enroll','/api/v1/auth/register','/api/v1/integrations','/api/v1/control']:
-        assert client.post(path, json={}).status_code == 403
-    assert client.post('/api/v1/channels/telegram/webhook/pilot-fixture', json={}).status_code == 503
+    with TestClient(app) as client:
+        assert client.get('/api/v1/auth/session-state').json() == {'data':{'authenticated':False}}
+        from app import session_state_api
+        monkeypatch.setattr(session_state_api, '_has_verifiable_session', lambda r: r.cookies.get('fixture') == 'present')
+        assert client.get('/api/v1/auth/session-state', headers={'Cookie':'fixture=present'}).json() == {'data':{'authenticated':True}}
+        for path in ['/api/v1/devices/enroll','/api/v1/auth/register','/api/v1/integrations','/api/v1/control']:
+            assert client.post(path, json={}).status_code == 403
+        assert client.post('/api/v1/channels/telegram/webhook/pilot-fixture', json={}).status_code == 503
 
 
 def test_host_build_scripts_select_pilot_mode(tmp_path):
@@ -178,7 +179,7 @@ def test_legacy_pilot_compose_uses_exact_guarded_container_without_worker():
     assert set(services) == {'postgres','redis','migrate','api'}
     api, migrate = services['api'], services['migrate']
     assert api['build']['dockerfile'] == migrate['build']['dockerfile'] == 'Dockerfile'
-    assert api['command'][:3] == ['uvicorn','pilot_ingress:create_app','--factory']
+    assert api['command'][:5] == ['uvicorn','pilot_ingress:create_app','--factory','--lifespan','on']
     assert migrate['command'] == ['alembic','-c','migrations/alembic.ini','upgrade','head']
     assert api['depends_on']['migrate']['condition'] == 'service_completed_successfully'
     assert api['ports'] == ['127.0.0.1:18080:8000']
@@ -188,3 +189,24 @@ def test_legacy_pilot_compose_uses_exact_guarded_container_without_worker():
     assert 'PILOT_PG_OWNER_PASSWORD' in migrate['environment']['DATABASE_URL']
     assert 'PILOT_PG_OWNER_PASSWORD' not in api['environment']['DATABASE_URL']
     assert 'PILOT_PG_APP_PASSWORD' in api['environment']['DATABASE_URL']
+
+
+
+def test_unstarted_pilot_latch_never_calls_wrapped_http(monkeypatch):
+    app = FastAPI()
+    calls = []
+    monkeypatch.setenv('A30_PILOT_RECEIPT_MODE', 'safe_stop')
+    monkeypatch.setitem(sys.modules, 'app.main', SimpleNamespace(app=app))
+    monkeypatch.setattr(ledger, 'require_receipt_schema', lambda: None)
+    @app.get('/api/v1/readyz')
+    async def fixture_readiness():
+        calls.append(True)
+        return {'ready': True}
+    application = create_app()
+    # A TestClient not used as a context manager does not send lifespan events.
+    assert TestClient(application).get('/api/v1/readyz').status_code == 503
+    assert not calls
+    with TestClient(application) as started:
+        assert started.get('/api/v1/readyz').status_code == 200
+    assert TestClient(application).get('/api/v1/readyz').status_code == 503
+    assert calls == [True]

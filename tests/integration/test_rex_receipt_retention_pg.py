@@ -11,7 +11,9 @@ from uuid import uuid4
 
 import pytest
 import psycopg
+from alembic.config import Config
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from alembic.operations import Operations
 from psycopg import sql
 from sqlalchemy import create_engine
@@ -54,6 +56,10 @@ def pg(monkeypatch):
                 # mark it retired, or modify either digest or its phase.
                 c.exec_driver_sql("INSERT INTO telegram_pilot_receipts(tenant_id,receipt_key,body_digest,phase) VALUES (%s, repeat('b',64), repeat('c',64), 'pending')", (other,))
                 importlib.import_module('migrations.versions.0057_telegram_pilot_receipt_retention').upgrade()
+            alembic = Config('migrations/alembic.ini')
+            alembic.set_main_option('path_separator', 'os')
+            MigrationContext.configure(c).stamp(ScriptDirectory.from_config(alembic), '0057_tg_receipt_retention')
+            c.exec_driver_sql('GRANT SELECT ON alembic_version TO ai_app_user')
         engine.dispose()
         for k,v in {'DATABASE_URL':f'postgresql://rex_receipt_fixture@/{db}?{address}',
                     'APP_ENV':'test','DB_POOL_ENABLED':'false','POSTGRES_ENFORCE_APP_ROLE':'true',
@@ -459,3 +465,163 @@ print('guarded full app receipts verified through lifespan: ' + mode)
             else:
                 assert (now['receipt_key'],now['body_digest'],now['archived_at']) == (prev['receipt_key'],prev['body_digest'],None)
                 assert now['phase'] == 'complete' and now['changed_at'] > prev['changed_at']
+
+@pytest.mark.parametrize('mode', ['active', 'safe_stop'])
+@pytest.mark.parametrize('case', ['stale', 'multihead', 'missing_column', 'missing_select', 'ready', 'startup_failed'])
+def test_cold_guarded_startup_gate(pg, tmp_path, mode, case):
+    _, _, owner_url = pg
+    runtime_url = os.environ['DATABASE_URL']
+    with psycopg.connect(owner_url) as owner:
+        if case == 'stale':
+            owner.execute("UPDATE alembic_version SET version_num = '0056_telegram_pilot_receipts'")
+        elif case == 'multihead':
+            owner.execute("INSERT INTO alembic_version VALUES ('fixture_other_head')")
+        elif case == 'missing_column':
+            owner.execute('ALTER TABLE telegram_pilot_receipts DROP COLUMN archived_at')
+        elif case == 'missing_select':
+            # The login can read the column, but the effective receipt role cannot.
+            # Leave the role's other reads intact so the one broken grant is isolated.
+            owner.execute('GRANT SELECT (archived_at) ON telegram_pilot_receipts TO rex_receipt_fixture')
+            owner.execute('REVOKE SELECT ON telegram_pilot_receipts FROM ai_app_user')
+            owner.execute('GRANT SELECT (tenant_id, receipt_key, body_digest, phase, changed_at) '
+                          'ON telegram_pilot_receipts TO ai_app_user')
+
+    if case == 'missing_select':
+        with psycopg.connect(runtime_url) as conn:
+            conn.execute('SELECT archived_at FROM telegram_pilot_receipts LIMIT 0')
+            conn.execute('SET LOCAL ROLE ai_app_user')
+            conn.execute('SELECT phase FROM telegram_pilot_receipts LIMIT 0')
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                conn.execute('SELECT archived_at FROM telegram_pilot_receipts LIMIT 0')
+
+    root = Path(__file__).resolve().parents[2]
+    packages = ('apps/api', 'apps/worker', 'packages/domain', 'packages/contracts', 'packages/policies',
+                'packages/providers', 'packages/persona', 'packages/helpers', 'packages/jobs', 'packages/voice')
+    env = {
+        'HOME': str(tmp_path),
+        'PYTHONPATH': os.pathsep.join((*[str(root / p) for p in (*packages, '')], os.environ.get('PYTHONPATH', ''))),
+        'DATABASE_URL': runtime_url,
+        'APP_ENV': 'production',
+        'APP_SECRET_KEY': 'synthetic-local-startup-fixture-not-a-credential',
+        'CORS_ALLOWED_ORIGINS': 'https://rex.example.invalid',
+        'MODEL_PROVIDER': 'gemini',
+        'GEMINI_API_KEY': 'inert-fixture-never-used-for-generation',
+        'DB_POOL_ENABLED': 'false',
+        'POSTGRES_ENFORCE_APP_ROLE': 'true',
+        'A30_PILOT_RECEIPT_MODE': mode,
+        'A30_PILOT_TELEGRAM_OWNER_ID': '101',
+        'TELEGRAM_WEBHOOK_SECRET': 'fixture-only-guarded-webhook-token-99999',
+        'A30_REX_PRIVATE_CHAT_ONLY': '0',
+        'A30_PILOT_RECEIPT_STORE': 'redis',
+        'A30_PILOT_DURABLE_TELEGRAM': 'false',
+        'A30_EMBEDDED_WORKER': 'true',
+    }
+    program = """
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from importlib.abc import MetaPathFinder
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from pilot_ingress import create_app
+
+case = sys.argv[1]
+import_flags = []
+flag_names = ('A30_REX_PRIVATE_CHAT_ONLY', 'A30_PILOT_RECEIPT_STORE',
+              'A30_PILOT_DURABLE_TELEGRAM', 'A30_EMBEDDED_WORKER')
+
+class ObserveAppImport(MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'app.main':
+            import_flags.append(tuple(os.environ.get(name) for name in flag_names))
+        return None  # let Python load the real app
+
+assert 'app.main' not in sys.modules
+observer = ObserveAppImport()
+sys.meta_path.insert(0, observer)
+try:
+    application = create_app()
+finally:
+    sys.meta_path.remove(observer)
+assert import_flags == [('1', 'postgres', 'true', 'false')]
+from app import embedded_worker, main as app_main
+
+base_url = 'https://rex.example.invalid'
+session_path = '/api/v1/auth/session-state'
+ready_paths = ('/api/v1/readyz', '/api/v1/health/ready')
+startup = []
+real_init = app_main.init_db
+real_worker_start = embedded_worker.start
+
+
+def assert_http_closed():
+    # Deliberately skip lifespan here to model a host that dispatches anyway.
+    client = TestClient(application, base_url=base_url)
+    try:
+        for path in (session_path, *ready_paths):
+            response = client.get(path)
+            assert response.status_code == 503, (path, response.status_code)
+    finally:
+        client.close()
+
+
+def mark_init():
+    startup.append('init_db')
+    real_init()
+
+
+class FixtureStartupFailure(RuntimeError):
+    pass
+
+
+def inspect_late_startup():
+    startup.append('worker_start')
+    assert not embedded_worker.enabled()
+    # At the last step before the original lifespan yields, another caller
+    # still cannot use HTTP, even though the receipt schema check has passed.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(assert_http_closed).result(timeout=5)
+    if case == 'startup_failed':
+        raise FixtureStartupFailure('synthetic late startup failure')
+    return real_worker_start()
+
+
+app_main.init_db = mark_init
+embedded_worker.start = inspect_late_startup
+client = TestClient(application, base_url=base_url)
+if case in ('stale', 'multihead', 'missing_column', 'missing_select'):
+    errors = {
+        'stale': RuntimeError,
+        'multihead': RuntimeError,
+        'missing_column': (RuntimeError, psycopg.errors.UndefinedColumn),
+        'missing_select': (RuntimeError, psycopg.errors.InsufficientPrivilege),
+    }
+    with pytest.raises(errors[case]):
+        with client:
+            pytest.fail('invalid receipt schema or privileges allowed lifespan startup')
+    assert startup == []  # rejected before normal startup, not by a later hook
+    assert_http_closed()
+else:
+    assert_http_closed()  # correct DB, but lifespan has not been started
+    if case == 'startup_failed':
+        with pytest.raises(FixtureStartupFailure):
+            with client:
+                pytest.fail('synthetic startup failure was swallowed')
+        assert_http_closed()
+    else:
+        with client:
+            response = client.get(session_path)
+            assert response.status_code == 200
+            assert response.json() == {'data': {'authenticated': False}}
+            for path in ready_paths:
+                response = client.get(path)
+                assert response.status_code == 200 and response.json()['data']['db'] == 'ok'
+            assert client.post('/api/v1/devices/enroll', json={}).status_code == 403
+            assert client.post('/api/v1/channels/telegram/webhook/retention-fixture', json={}).status_code == 401
+    assert startup == ['init_db', 'worker_start']
+"""
+    run = subprocess.run([sys.executable, '-c', program, case], cwd=root, env=env,
+                         capture_output=True, text=True, timeout=25)
+    assert run.returncode == 0, (run.stdout + run.stderr)[-6000:]

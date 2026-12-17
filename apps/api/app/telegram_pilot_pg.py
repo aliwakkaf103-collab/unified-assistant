@@ -72,6 +72,22 @@ def _prepare(conn) -> None:
     conn.execute("SET LOCAL statement_timeout = '2s'")
 
 
+def require_receipt_schema() -> None:
+    """Startup is gated on the applied schema, not a successful database ping."""
+    try:
+        with db_session(postgres_read_committed=True, pooled=False) as conn:
+            conn.execute("SET LOCAL statement_timeout = '2s'")
+            # Preview and container must both prove the restricted role can
+            # see the version stamp and archive column before serving traffic.
+            conn.execute("SET LOCAL ROLE ai_app_user")
+            revisions = conn.execute("SELECT version_num FROM alembic_version LIMIT 2").fetchall()
+            if [row["version_num"] for row in revisions] != ["0057_tg_receipt_retention"]:
+                raise RuntimeError("Unexpected receipt schema revision")
+            conn.execute("SELECT archived_at FROM telegram_pilot_receipts LIMIT 0")
+    except Exception:
+        raise RuntimeError("Rex receipt schema is not ready; verify the reviewed migration and runtime role") from None
+
+
 def transition(update, slug: str, operation: str) -> str:
     if operation not in {"receive", "start", "finish"} or not owner_allows(update, slug):
         return "invalid"
