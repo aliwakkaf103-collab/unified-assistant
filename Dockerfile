@@ -40,6 +40,7 @@ COPY apps/worker /app/apps/worker
 COPY packages /app/packages
 COPY migrations /app/migrations
 COPY pilot_ingress.py pilot_web_scope.py /app/
+COPY pilot_startup.py /app/
 COPY infra/backup /app/infra/backup
 
 RUN useradd --create-home --uid 10001 appuser

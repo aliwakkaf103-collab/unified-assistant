@@ -688,3 +688,60 @@ else:
     run = subprocess.run([sys.executable, '-c', program, case], cwd=root, env=env,
                          capture_output=True, text=True, timeout=25)
     assert run.returncode == 0, (run.stdout + run.stderr)[-6000:]
+
+
+@pytest.mark.parametrize('case', [
+    'ready', 'extra_update', 'table_select', 'missing_archive_select', 'extra_sensitive_select',
+    'stale_revision', 'inherited_app_role', 'missing_force_rls', 'unsafe_tenant_policy', 'missing_synthetic_row',
+])
+def test_rehearsal_reads_only_with_the_exact_unprivileged_pg_role(pg, monkeypatch, case):
+    import pilot_rehearsal as rehearsal
+
+    _, _, owner_url = pg
+    role = 'rex_rehearsal_fixture_' + uuid4().hex
+    monkeypatch.setattr(rehearsal, '_ROLE', role)
+    with psycopg.connect(owner_url, autocommit=True) as owner:
+        name = owner.info.dbname
+        for index, tenant in enumerate(rehearsal.SYNTHETIC_TENANTS):
+            owner.execute("INSERT INTO tenants(id,slug,status) VALUES(%s,%s,'active')", (tenant, f'rehearsal-{index}'))
+            if index == 1 and case == 'missing_synthetic_row':
+                continue
+            owner.execute("""INSERT INTO telegram_pilot_receipts(tenant_id, receipt_key, body_digest, phase, archived_at)
+                              VALUES (%s, repeat('b',64), repeat('c',64), 'complete', now())""", (tenant,))
+        owner.execute(sql.SQL('CREATE ROLE {} LOGIN NOINHERIT').format(sql.Identifier(role)))
+        try:
+            stamp_grant = ('GRANT SELECT ON alembic_version TO {}' if case == 'table_select'
+                           else 'GRANT SELECT (version_num) ON alembic_version TO {}')
+            owner.execute(sql.SQL(stamp_grant).format(sql.Identifier(role)))
+            for column in ['tenant_id', *([] if case == 'missing_archive_select' else ['archived_at']),
+                           *(['body_digest'] if case == 'extra_sensitive_select' else [])]:
+                owner.execute(sql.SQL('GRANT SELECT ({}) ON telegram_pilot_receipts TO {}').format(
+                    sql.Identifier(column), sql.Identifier(role)))
+            if case == 'extra_update':
+                owner.execute(sql.SQL('GRANT UPDATE (version_num) ON alembic_version TO {}').format(sql.Identifier(role)))
+            if case == 'stale_revision':
+                owner.execute("UPDATE alembic_version SET version_num = '0056_telegram_pilot_receipts'")
+            if case == 'inherited_app_role':
+                owner.execute(sql.SQL('GRANT ai_app_user TO {}').format(sql.Identifier(role)))
+            if case == 'missing_force_rls':
+                owner.execute('ALTER TABLE telegram_pilot_receipts NO FORCE ROW LEVEL SECURITY')
+            if case == 'unsafe_tenant_policy':
+                owner.execute('ALTER POLICY telegram_pilot_tenant ON telegram_pilot_receipts USING (TRUE)')
+            with psycopg.connect(host=owner.info.host, port=owner.info.port, dbname=name, user=role) as runtime:
+                if case == 'ready':
+                    rehearsal._verify_read_only_database(runtime, name)
+                    assert runtime.execute('SHOW transaction_read_only').fetchone() == ('on',)
+                    assert runtime.execute('SELECT current_user').fetchone() == (role,)
+                else:
+                    expected = {
+                        'extra_update': 'unexpected privileges', 'table_select': 'unexpected privileges',
+                        'missing_archive_select': 'expected readable columns', 'extra_sensitive_select': 'expected readable columns',
+                        'stale_revision': 'schema version', 'inherited_app_role': 'exact role membership',
+                        'missing_force_rls': 'Forced rehearsal RLS', 'unsafe_tenant_policy': 'tenant visibility',
+                        'missing_synthetic_row': 'tenant visibility',
+                    }[case]
+                    with pytest.raises(RuntimeError, match=expected):
+                        rehearsal._verify_read_only_database(runtime, name)
+        finally:
+            owner.execute(sql.SQL('DROP OWNED BY {}').format(sql.Identifier(role)))
+            owner.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
