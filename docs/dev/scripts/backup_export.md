@@ -1,42 +1,16 @@
 # `scripts/backup_export.py`
 
-Manual JSON export of the user data tables.
+Private operator export of allowlisted database content. It is not a tenant deliverable, user-facing export, or relational restore tool.
 
-## What it does
-
-Reads an allowlist of tables (`EXPORT_TABLES`, `backup_export.py:25-32`) through the app's DB layer (SQLite or PostgreSQL per `DATABASE_URL`). Columns whose name matches `password|hash|secret|token|embedding` are dropped (`DROP_COLUMN_RE`, `:52`; `clean_row`, `:55`). Credential and operational tables are listed in `EXPORT_EXCLUDED` with a reason (`:37-49`); a unit test requires every table to be in one list or the other. With `--tenant`, rows are filtered by `tenant_id`, and the per-user tables `contacts` and `contact_tags` are scoped through `tenant_memberships` (`USER_SCOPED_TABLES`, `:34`; `export`, `:59`). The output file is created with mode 0600 (`write_private`, `:82-83`).
-
-## Usage
-
-```
-python scripts/backup_export.py OUTPUT.json [--tenant TENANT_ID]
+```sh
+python scripts/backup_export.py OUTPUT.json --database EXPECTED_NAME_OR_PATH --tenant TENANT_UUID
+python scripts/backup_export.py OUTPUT.json --database EXPECTED_NAME_OR_PATH --all-tenants
 ```
 
-## Arguments
+- `--tenant` requires exactly one UUID for an existing tenant. It exports that `tenants` row, `users.id` only for active users with active membership, and the corresponding active membership records. It excludes global contacts and contact tags even for shared members. Other allowlisted rows are selected by `tenant_id` and can contain sensitive content or references to former members. Do not distribute the file to a tenant or hand it to a caller as an account export.
+- `--all-tenants` explicitly requests the database-wide operator archive, including allowlisted personal data. No scope is implied. Invalid, blank, duplicate or unknown tenant requests produce no archive.
+- Set `DATABASE_URL` and verify the intended server or SQLite path before running. The CLI checks the selected database name or path, uses a single read-only snapshot, and on PostgreSQL uses only the fixed `public` schema. It checks the required tables and SELECT access before export. Use a separate, existing authorized backup login with CONNECT, USAGE and SELECT on the required objects, authorization to read forced-RLS rows, and no write or ownership rights. The runtime role is refused. Do not grant app credentials backup privileges. SQLite opens only an existing file in read-only mode; it is not a production option. Connection diagnostics do not print URLs or credentials.
+- Supply a new filename in a private directory you own that is not group/world writable. The script writes a private temporary file, completes it, then publishes it atomically as mode `0600`. It syncs the containing directory and refuses to replace existing files or symlinks. After an abrupt process or host crash, inspect the trusted directory for a private `.backup-*` temporary file. Treat it as sensitive, never as a finished export, and remove it once you verify no writer is using it. Keep the archive out of git and in approved private storage.
+- A successful export prints counts, not content. Exit `2` means the scope or backup role was refused; exit `1` means the database read or file creation failed. On any error, do not reuse an older file as if it were a new export.
 
-- `OUTPUT.json` (required, first positional).
-- `--tenant ID`: limit to one tenant (`:95`).
-
-## Exit codes
-
-- `0`: exported; prints the row and table counts (`:102`).
-- `2`: no output path given (`:93`).
-
-## Reads
-
-- The database named by `DATABASE_URL`.
-
-## Writes
-
-- `OUTPUT.json`, format `a30-backup/1`, mode 0600 (overwrites). It holds personal content (messages, memory, documents, contacts). Store it privately and keep it out of git.
-
-## Called by
-
-- Manual: `docs/OPERATOR_RUNBOOK.md` item 3; `docs/DATA_SAFETY_AR.md`.
-- Test: `tests/unit/test_backup_export_h07.py`.
-
-## Notes
-
-It is not a restore tool. Document chunks are excluded; re-index documents after any restore.
-
-Citations are `file:line` against this tree; line numbers drift, so search for the named function if one has moved.
+The JSON format is `a30-backup/1`. Operational journals, credentials, derived document chunks, attachment binaries and embeddings are not included. For receipt recovery use the private PostgreSQL backup path and [Rex restore checks](../../rex-pilot-compose.md), not JSON export.

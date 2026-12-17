@@ -13,7 +13,7 @@ The local Python lifespan test uses the full guarded app, a PostgreSQL Unix sock
 
 ## Receipt backup and restore
 
-The manual JSON export is not a pilot disaster-recovery backup. It excludes the Telegram receipt ledger and the local Gmail review/attempt journal. Until the tenant-export scope repair has been reviewed and released, do not rely on the manual export's `--tenant` flag as a privacy boundary in a multi-tenant database.
+The manual JSON export is not a pilot disaster-recovery backup. It excludes the Telegram receipt ledger and the local Gmail review/attempt journal. Older versions of the manual export did not limit every table with `--tenant`. Do not distribute either version as a tenant archive: the scoped export is still for a trusted operator, not tenant delivery.
 
 Back up the isolated pilot database privately, including schema and all receipt rows, using the approved PostgreSQL backup path. Keep the exact bot, tenant and receipt-key identity in their approved storage, separate from the dump. Restoring a dump with another key, an empty ledger, or stale state behind previously admitted updates does not prove continuity. Keep ingress closed until the ledger and indeterminate effects are reconciled. Do not use the app role to take the full backup or hand out a dump as a user export.
 

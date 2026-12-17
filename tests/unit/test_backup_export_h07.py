@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -48,7 +52,7 @@ class TestBackup(unittest.TestCase):
         os.path.exists(TEST_DB_FILE.name) and os.remove(TEST_DB_FILE.name)
 
     def test_secrets_never_exported(self):
-        payload = mod.export(self.conn)
+        payload = mod._export_tables(self.conn, all_tenants=True)
         text = json.dumps(payload, default=str)
         self.assertGreaterEqual(payload["counts"]["users"], 1)
         self.assertNotIn("password_hash", text)
@@ -68,36 +72,190 @@ class TestBackup(unittest.TestCase):
         self.assertEqual(sorted(set(mod.EXPORT_TABLES) & set(mod.EXPORT_EXCLUDED)), [])
 
     def test_new_tables_export_and_credentials_stay_out(self):
-        payload = mod.export(self.conn)
+        payload = mod._export_tables(self.conn, all_tenants=True)
         for table in ("contacts", "task_comments", "user_settings"):
             self.assertIn(table, payload["tables"])
         self.assertTrue(all(t not in payload["tables"] for t in ("tool_connections", "device_tokens")))
 
     def test_operational_review_and_receipt_journals_are_explicitly_not_portable(self):
-        payload = mod.export(self.conn)
+        payload = mod._export_tables(self.conn, all_tenants=True)
         for table in ("gmail_draft_reviews", "telegram_pilot_receipts"):
             self.assertTrue(mod.EXPORT_EXCLUDED[table], table)
             self.assertNotIn(table, payload["tables"])
             self.assertNotIn(table, payload["counts"])
 
-    def test_user_scoped_tables_filtered_by_tenant_membership(self):
-        tid = self.conn.execute("SELECT id FROM tenants LIMIT 1").fetchone()["id"]
-        payload = mod.export(self.conn, tid)
-        self.assertIn("contacts", payload["tables"])
-
     def test_tenant_filter(self):
         tid = self.conn.execute("SELECT id FROM tenants LIMIT 1").fetchone()["id"]
-        payload = mod.export(self.conn, tid)
+        payload = mod._export_tables(self.conn, tenant_id=tid)
         self.assertEqual(payload["counts"]["tasks"], len(payload["tables"]["tasks"]))
         for row in payload["tables"]["projects"]:
             self.assertEqual(row["tenant_id"], tid)
-        self.assertEqual(mod.export(self.conn, str(uuid4()))["counts"]["projects"], 0)  # unknown tenant, uuid type on PG
+        with self.assertRaisesRegex(ValueError, "not found"):
+            mod._export_tables(self.conn, tenant_id=str(uuid4()))
 
-    def test_file_mode_0600(self):
-        path = Path(tempfile.mkdtemp()) / "b.json"
-        mod.write_private(path, {"a": 1})
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertEqual(json.loads(path.read_text()), {"a": 1})
+    def test_tenant_export_scopes_tenants_and_users_on_multi_tenant_database(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            url = f"sqlite:///{Path(scratch) / 'scope.db'}"
+            init_db(url)
+            conn = get_connection(url)
+            try:
+                tenant_a, tenant_b, member_a, member_b, shared, invited, revoked, disabled, contact = [str(uuid4()) for _ in range(9)]
+                for tenant, slug in ((tenant_a, "fixture-a"), (tenant_b, "fixture-b")):
+                    conn.execute("INSERT INTO tenants(id,slug,name,created_at,updated_at) VALUES (?,?,?,?,?)",
+                                 (tenant, slug, slug, utc_now(), utc_now()))
+                members = (member_a, member_b, shared, invited, revoked, disabled)
+                for uid in members:
+                    conn.execute("INSERT INTO users(id,email,display_name,password_hash,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                                 (uid, f"{uid}@example.test", "Synthetic member", "not-a-password",
+                                  "disabled" if uid == disabled else "active", utc_now(), utc_now()))
+                memberships = ((tenant_a, member_a, "active"), (tenant_b, member_b, "active"),
+                               (tenant_a, shared, "active"), (tenant_b, shared, "active"),
+                               (tenant_a, invited, "invited"), (tenant_a, revoked, "revoked"), (tenant_a, disabled, "active"))
+                for tenant, uid, status in memberships:
+                    conn.execute("INSERT INTO tenant_memberships(id,tenant_id,user_id,role,status,created_at) VALUES (?,?,?,?,?,?)",
+                                 (str(uuid4()), tenant, uid, "member", status, utc_now()))
+                conn.execute("INSERT INTO contacts (id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)",
+                             (contact, shared, "Private synthetic contact", utc_now(), utc_now()))
+                conn.execute("INSERT INTO contact_tags (contact_id,user_id,tag,created_at) VALUES (?,?,?,?)",
+                             (contact, shared, "private synthetic tag", utc_now()))
+                for tenant, expected in ((tenant_a, {member_a, shared}), (tenant_b, {member_b, shared})):
+                    data = mod._export_tables(conn, tenant_id=tenant)
+                    tables = data["tables"]
+                    self.assertEqual({r["id"] for r in tables["tenants"]}, {tenant})
+                    self.assertEqual({r["id"] for r in tables["users"]}, expected)
+                    self.assertTrue(all(set(r) == {"id"} for r in tables["users"]))
+                    self.assertEqual({r["user_id"] for r in tables["tenant_memberships"]}, expected)
+                    for table in ("contacts", "contact_tags"):
+                        self.assertNotIn(table, tables)
+                        self.assertNotIn(table, data["counts"])
+                with self.assertRaisesRegex(ValueError, "not found"):
+                    mod._export_tables(conn, tenant_id=str(uuid4()))
+                with self.assertRaisesRegex(ValueError, "UUID"):
+                    mod._export_tables(conn, tenant_id="invalid")
+                all_tables = mod._export_tables(conn, all_tenants=True)["tables"]
+                self.assertTrue({tenant_a, tenant_b} <= {r["id"] for r in all_tables["tenants"]})
+                self.assertTrue(set(members) <= {r["id"] for r in all_tables["users"]})
+                self.assertEqual(len(all_tables["contacts"]), 1)
+                self.assertEqual(len(all_tables["contact_tags"]), 1)
+            finally:
+                conn.close()
+
+    def test_invalid_cli_scope_never_writes_an_export(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch) / "should-not-exist.json"
+            test_url = f"sqlite:///{Path(scratch) / 'guard.db'}"
+            init_db(test_url)
+            for flags in ((), ("--tenant", ""), ("--tenant",), ("--tennant", "fixture"),
+                          ("--tenant", "invalid"), ("--tenant", str(uuid4())),
+                          ("--tenant", "a", "--tenant", "b"), ("--tenant", str(uuid4()), "--all-tenants")):
+                with self.subTest(flags=flags):
+                    r = subprocess.run([sys.executable, str(ROOT_DIR / "scripts" / "backup_export.py"), str(out), "--database", str(Path(scratch) / "guard.db"), *flags],
+                                       env=dict(os.environ, DATABASE_URL=test_url), text=True, capture_output=True, timeout=15)
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertFalse(out.exists())
+
+    def test_cli_all_tenants_requires_an_explicit_database_and_writes_private_json(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "all.json"
+            url = f"sqlite:///{Path(scratch) / 'explicit.db'}"
+            init_db(url)
+            cmd = [sys.executable, str(ROOT_DIR / "scripts" / "backup_export.py"), str(path), "--database", str(Path(scratch) / "explicit.db"), "--all-tenants"]
+            env = dict(os.environ)
+            env.pop("DATABASE_URL", None)
+            refused = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(refused.returncode, 2, refused.stderr)
+            self.assertFalse(path.exists())
+            run = subprocess.run(cmd, env=dict(env, DATABASE_URL=url), text=True, capture_output=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            archive = json.loads(path.read_text())
+            self.assertIsNone(archive["tenant_id"])
+            self.assertIn("contacts", archive["tables"])
+
+    def test_file_not_published_on_serialization_error_or_shared_directory(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            invalid = {}
+            invalid["cycle"] = invalid
+            with self.assertRaises(ValueError):
+                mod.write_private(root / "failed.json", invalid)
+            self.assertEqual(list(root.iterdir()), [])
+            root.chmod(0o777)
+            try:
+                with self.assertRaises(PermissionError):
+                    mod.write_private(root / "unsafe.json", {"a": 1})
+                self.assertEqual(list(root.iterdir()), [])
+            finally:
+                root.chmod(0o700)
+
+    def test_file_is_private_and_existing_paths_are_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "b.json"
+            mod.write_private(path, {"a": 1})
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(json.loads(path.read_text()), {"a": 1})
+            path.chmod(0o644)
+            with self.assertRaises(FileExistsError):
+                mod.write_private(path, {"a": 2})
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+            self.assertEqual(json.loads(path.read_text()), {"a": 1})
+            link = Path(scratch) / "link.json"
+            link.symlink_to(path)
+            with self.assertRaises(FileExistsError):
+                mod.write_private(link, {"a": 3})
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(sorted(p.name for p in Path(scratch).iterdir()), ["b.json", "link.json"])
+
+    def test_internal_export_demands_an_explicit_scope(self):
+        with self.assertRaisesRegex(ValueError, "explicitly select"):
+            mod._export_tables(self.conn)
+        with self.assertRaisesRegex(ValueError, "explicitly select"):
+            mod._export_tables(self.conn, tenant_id=str(uuid4()), all_tenants=True)
+
+    def test_missing_sqlite_input_does_not_create_directories_or_database(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            missing = root / "missing" / "nowhere.db"
+            result = subprocess.run(
+                [sys.executable, str(ROOT_DIR / "scripts" / "backup_export.py"), str(root / "export.json"),
+                 "--database", str(missing), "--all-tenants"],
+                env=dict(os.environ, DATABASE_URL=f"sqlite:///{missing}"), capture_output=True, text=True, timeout=15,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_connection_exception_never_exposes_a_fake_dsn(self):
+        fake = "postgresql://fake:fake-credential@not-a-host.invalid/not-a-db"
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            from io import StringIO
+            stderr = StringIO()
+            with patch.dict(os.environ, {"DATABASE_URL": fake}), patch.object(mod, "open_operator_database", side_effect=ValueError(fake)), patch.object(sys, "stderr", stderr):
+                rc = mod.main([str(root / "export.json"), "--database", "not-a-db", "--all-tenants"])
+            self.assertEqual(rc, 1)
+            self.assertEqual(stderr.getvalue().strip(), "Export refused: could not read the selected database safely.")
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_concurrent_output_never_replaces_the_winner(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            path = root / "only-one.json"
+            start = Barrier(2)
+
+            def writer(n):
+                start.wait(timeout=5)
+                try:
+                    mod.write_private(path, {"winner": n})
+                except FileExistsError:
+                    return None
+                return n
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(writer, (1, 2)))
+            winners = [w for w in results if w is not None]
+            self.assertEqual(len(winners), 1)
+            self.assertEqual(json.loads(path.read_text()), {"winner": winners[0]})
+            self.assertEqual(list(root.iterdir()), [path])
 
     def test_clean_row(self):
         self.assertEqual(mod.clean_row({"id": 1, "password_hash": "x", "embedding": "[1]", "api_token": "t", "name": "n"}), {"id": 1, "name": "n"})

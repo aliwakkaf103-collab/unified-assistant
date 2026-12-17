@@ -20,7 +20,7 @@ Not done: a Neon branch rehearsal (needs Neon credentials), measured RPO/RTO on 
 
 ## Export
 - `GET /api/v1/memory/export` (own memory) and the conversation export are the user-facing exports.
-- `scripts/backup_export.py` is the owner CLI. It now covers 17 more user-data tables (contacts, tasks comments/templates/reviews, settings, plan gates, devices, agent definitions and more). A unit test fails when a new table is neither exported nor listed with a reason in `EXPORT_EXCLUDED`.
+- [`scripts/backup_export.py`](dev/scripts/backup_export.md) is the private operator CLI, not an archive to distribute to tenants. The operator must explicitly choose `--tenant TENANT_UUID` or `--all-tenants`. A unit test requires every table to be either exported or listed with an exclusion reason.
 - Never exported: credentials and tokens, tool connection config, document chunks and embeddings, attachment binaries, transient queues, security telemetry.
 
 ## Migration safety review
