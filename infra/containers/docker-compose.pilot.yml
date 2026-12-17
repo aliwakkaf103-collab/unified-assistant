@@ -1,10 +1,10 @@
-# Local review draft. Run only against synthetic data and dedicated pilot credentials.
+# Isolated Rex review target. Use synthetic data and dedicated pilot credentials.
 # The API binds host loopback only; public TLS and audience controls are separate gates.
 x-app: &app
   image: ${PILOT_IMAGE:?set an isolated pilot image tag or reviewed digest}
   build:
     context: ../..
-    dockerfile: infra/containers/Dockerfile.api
+    dockerfile: Dockerfile
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
@@ -24,13 +24,13 @@ x-env: &env
   MODEL_PRICING_JSON: >-
     [{"provider":"gemini","model_id":"gemini-3.5-flash-lite","quality_tier":2,
     "cost_per_1k_in_usd":0.0003,"cost_per_1k_out_usd":0.0025,"avg_latency_ms":600}]
-  TELEGRAM_BOT_TOKEN: ${PILOT_TELEGRAM_BOT_TOKEN:?dedicated pilot bot required}
-  A30_EMBEDDED_WORKER: 'false'
-  A30_TEXT_ONLY_PILOT: 'true'
-  A30_PILOT_DURABLE_TELEGRAM: 'true'
-  A30_LOCKDOWN: 'true'
+  A30_PILOT_RECEIPT_MODE: ${PILOT_RECEIPT_MODE:?set active or safe_stop explicitly}
+  TELEGRAM_BOT_TOKEN: ${PILOT_TELEGRAM_BOT_TOKEN:-}
+  TELEGRAM_WEBHOOK_SECRET: ${PILOT_TELEGRAM_WEBHOOK_SECRET:-}
+  A30_PILOT_TELEGRAM_OWNER_ID: ${PILOT_TELEGRAM_OWNER_ID:-}
+  A30_PILOT_TELEGRAM_TENANT_SLUG: ${PILOT_TELEGRAM_TENANT_SLUG:-}
+  A30_PILOT_RECEIPT_KEY: ${PILOT_TELEGRAM_RECEIPT_KEY:-}
   A30_LOCKDOWN_ALLOWED_EMAILS: ${PILOT_TEST_EMAIL:?one verified pilot identity required}
-  A30_REQUIRE_REGISTRATION_CODE: 'true'
   DB_POOL_MIN_SIZE: '1'
   DB_POOL_MAX_SIZE: '3'
 services:
@@ -73,31 +73,22 @@ services:
     networks: [data]
   api:
     <<: *app
+    # Pin the reviewed entrypoint also at runtime, not just the image tag.
+    command: [uvicorn, 'pilot_ingress:create_app', --factory, --host, 0.0.0.0, --port, '8000', --no-access-log]
     restart: unless-stopped
     environment:
       <<: *env
       UNIFIED_WEB_DIST: /app/web-dist
-      TELEGRAM_WEBHOOK_SECRET: ${PILOT_TELEGRAM_WEBHOOK_SECRET:?dedicated pilot webhook secret required}
-      VOICE_DATA_DIR: /tmp/unified-pilot-voice
     ports: ['127.0.0.1:18080:8000']
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
     networks: [data, egress]
     healthcheck:
-      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/api/v1/livez",timeout=3)']
+      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/api/v1/readyz",timeout=3)']
       interval: 15s
       timeout: 4s
       retries: 3
-  worker:
-    <<: *app
-    command: [python, -m, worker.main]
-    restart: unless-stopped
-    environment: *env
-    depends_on:
-      migrate: {condition: service_completed_successfully}
-      redis: {condition: service_healthy}
-    networks: [data, egress]
 networks:
   data: {internal: true}
   egress: {}

@@ -169,3 +169,22 @@ def test_pilot_entrypoint_requires_explicit_mode_before_app_import(monkeypatch, 
         else:
             monkeypatch.delitem(sys.modules,'pilot_vercel',raising=False)
             importlib.import_module('pilot_vercel')
+
+
+def test_legacy_pilot_compose_uses_exact_guarded_container_without_worker():
+    import yaml
+    spec = yaml.safe_load((ROOT/'infra/containers/docker-compose.pilot.yml').read_text())
+    services = spec['services']
+    assert set(services) == {'postgres','redis','migrate','api'}
+    api, migrate = services['api'], services['migrate']
+    assert api['build']['dockerfile'] == migrate['build']['dockerfile'] == 'Dockerfile'
+    assert api['command'][:3] == ['uvicorn','pilot_ingress:create_app','--factory']
+    assert migrate['command'] == ['alembic','-c','migrations/alembic.ini','upgrade','head']
+    assert api['depends_on']['migrate']['condition'] == 'service_completed_successfully'
+    assert api['ports'] == ['127.0.0.1:18080:8000']
+    assert api['environment']['A30_PILOT_RECEIPT_MODE'].startswith('${PILOT_RECEIPT_MODE:?')
+    assert migrate['networks'] == ['data'] and spec['networks']['data']['internal'] is True
+    assert all('ports' not in services[name] for name in ('postgres','redis','migrate'))
+    assert 'PILOT_PG_OWNER_PASSWORD' in migrate['environment']['DATABASE_URL']
+    assert 'PILOT_PG_OWNER_PASSWORD' not in api['environment']['DATABASE_URL']
+    assert 'PILOT_PG_APP_PASSWORD' in api['environment']['DATABASE_URL']

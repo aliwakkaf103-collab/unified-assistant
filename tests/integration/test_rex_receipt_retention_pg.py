@@ -361,49 +361,101 @@ def test_telemetry_failure_cannot_change_admission_or_rollback(pg, monkeypatch):
     assert signals == [('near_limit',True),('rotated',True),('full',True)]
 
 
-def test_full_guarded_app_honors_pause_and_authentication(pg, monkeypatch):
+@pytest.mark.parametrize("mode", ["safe_stop", "active"])
+def test_cold_guarded_app_lifespan_and_webhook_receipts(pg, monkeypatch, mode):
     tenant,_,_ = pg
     finish(1)
     monkeypatch.setattr(ledger,'_CAP',1)
     assert step(2,'receive') == 'pending'  # completed event 1 is now a cold row
+
+    def exact_rows():
+        with db_session(tenant_id=tenant) as c:
+            return c.execute('SELECT receipt_key, body_digest, phase, changed_at, archived_at FROM telegram_pilot_receipts ORDER BY receipt_key').fetchall()
+    before = exact_rows()
     packages = ('apps/api','apps/worker','packages/domain','packages/contracts','packages/policies',
                 'packages/providers','packages/persona','packages/helpers','packages/jobs','packages/voice')
     root = Path(__file__).resolve().parents[2]
     program = """
+import os, sys
 from fastapi.testclient import TestClient
 from pilot_ingress import create_app
-from app import telegram_channel as tg
-assert not tg._seen_updates
+assert 'app.main' not in sys.modules
+application = create_app()
+from app import db, embedded_worker, telegram_channel as tg
+from app import main as app_main
+assert application is app_main.app and not tg._seen_updates
+mode = os.environ['A30_PILOT_RECEIPT_MODE']
 seen = []
+startup = []
+shutdown = []
 
-def refuse(*args, **kwargs):
-    seen.append(True)
-    raise AssertionError('No dispatch through the guarded safe-stop app')
+real_init = app_main.init_db
+real_close = app_main.close_pools
 
-tg.process_update = refuse
-client = TestClient(create_app())
+def verify_init():
+    real_init()
+    assert db._POOLS and not db._POOLS_FAILED
+    startup.append(True)
+
+def verify_close():
+    real_close()
+    assert not db._POOLS
+    shutdown.append(True)
+
+def synthetic_dispatch(update, *args, **kwargs):
+    seen.append(update['update_id'])
+    return 'fixture-dispatched'
+
+tg.process_update = synthetic_dispatch
+app_main.init_db = verify_init
+app_main.close_pools = verify_close
 path = '/api/v1/channels/telegram/webhook/retention-fixture'
 headers = {tg.SECRET_HEADER:'fixture-only-guarded-webhook-token-99999'}
 
 def update(n, text='synthetic text'):
     return {'update_id':n,'message':{'text':text,'from':{'id':101,'is_bot':False},'chat':{'id':101,'type':'private'}}}
 
-assert client.post(path,json=update(1)).status_code == 401
-assert client.post(path,json=update(1),headers=headers).status_code == 200
-assert client.post(path,json=update(1,'different synthetic text'),headers=headers).status_code == 409
-assert client.post(path,json=update(2),headers=headers).status_code == 503
-assert client.post(path,json=update(3),headers=headers).status_code == 503
-assert client.post('/api/v1/devices/enroll',json={}).status_code == 403
-assert not seen
-print('guarded full app receipts safe-stop verified')
+with TestClient(application,base_url='https://rex.example.invalid') as client:
+    assert startup == [True] and not shutdown
+    assert not embedded_worker.enabled() and embedded_worker._thread is None
+    ready = client.get('/api/v1/readyz')
+    assert ready.status_code == 200 and ready.json()['data']['db'] == 'ok'
+    assert client.post(path,json=update(1)).status_code == 401
+    assert client.post(path,json=update(1),headers=headers).status_code == 200
+    assert client.post(path,json=update(1,'different synthetic text'),headers=headers).status_code == 409
+    if mode == 'safe_stop':
+        assert client.post(path,json=update(2),headers=headers).status_code == 503
+        assert client.post(path,json=update(3),headers=headers).status_code == 503
+        assert seen == []
+    else:
+        assert client.post(path,json=update(2),headers=headers).status_code == 200
+        assert client.post(path,json=update(2),headers=headers).status_code == 200
+        assert seen == [2]
+    assert client.post('/api/v1/devices/enroll',json={}).status_code == 403
+assert shutdown == [True] and embedded_worker._thread is None
+print('guarded full app receipts verified through lifespan: ' + mode)
 """
     names = ('PATH','HOME','DATABASE_URL','APP_ENV','DB_POOL_ENABLED','POSTGRES_ENFORCE_APP_ROLE',
              'A30_PILOT_TELEGRAM_OWNER_ID','A30_PILOT_TELEGRAM_TENANT_SLUG','TELEGRAM_BOT_TOKEN','A30_PILOT_RECEIPT_KEY','A30_PILOT_RECEIPT_MODE')
     env = {key:os.environ[key] for key in names if key in os.environ}
     env['PYTHONPATH'] = os.pathsep.join((*[str(root / p) for p in packages], str(root), os.environ.get('PYTHONPATH','')))
-    env.update(A30_PILOT_RECEIPT_MODE='safe_stop',MODEL_PROVIDER='mock',
+    env.update(A30_PILOT_RECEIPT_MODE=mode,APP_ENV='production',MODEL_PROVIDER='gemini',
+               DB_POOL_ENABLED='true',DB_POOL_MIN_SIZE='1',DB_POOL_MAX_SIZE='2',
+               APP_SECRET_KEY='synthetic-local-startup-fixture-not-a-credential',
+               GEMINI_API_KEY='inert-fixture-never-used-for-generation',
+               CORS_ALLOWED_ORIGINS='https://rex.example.invalid',
                TELEGRAM_WEBHOOK_SECRET='fixture-only-guarded-webhook-token-99999')
     run = subprocess.run([sys.executable,'-c',program],cwd=root,env=env,capture_output=True,text=True,timeout=18)
     assert run.returncode == 0, run.stderr[-4400:]
-    assert run.stdout.strip() == 'guarded full app receipts safe-stop verified'
-    assert counts(tenant) == dict(active=1,archive=1,admitted=0,pending=1)
+    assert run.stdout.strip() == 'guarded full app receipts verified through lifespan: ' + mode
+    after = exact_rows()
+    if mode == 'safe_stop':
+        assert after == before
+    else:
+        assert len(after) == len(before) == 2
+        for prev, now in zip(before,after,strict=True):
+            if prev['phase'] == 'complete':
+                assert now == prev
+            else:
+                assert (now['receipt_key'],now['body_digest'],now['archived_at']) == (prev['receipt_key'],prev['body_digest'],None)
+                assert now['phase'] == 'complete' and now['changed_at'] > prev['changed_at']
