@@ -146,6 +146,53 @@ print('cold receipt survived a fresh process')
     assert run.stdout.strip() == 'cold receipt survived a fresh process'
 
 
+def test_private_pg_backup_preserves_receipts_and_limited_runtime(pg, monkeypatch, tmp_path):
+    tenant, other, owner_url = pg
+    socket = fixture_socket()
+    monkeypatch.setattr(ledger, '_CAP', 3)
+    finish(101)
+    assert step(102, 'receive') == 'pending' and step(102, 'start') == 'admitted'
+    assert step(103, 'receive') == 'pending'
+    assert step(104, 'receive') == 'pending'
+    assert counts(tenant) == dict(active=3, archive=1, admitted=1, pending=2)
+
+    restored = 'receipt_restore_' + uuid4().hex
+    archive = tmp_path / 'private-receipts.dump'
+    address = f'host={quote(str(socket), safe="")}&port=55481'
+    # These tools receive only the private synthetic fixture's socket and DB names.
+    env = {key: os.environ[key] for key in ('PATH', 'LD_LIBRARY_PATH') if key in os.environ}
+    args = ['--host', str(socket), '--port', '55481', '--username', 'postgres', '--no-password']
+    query = ('SELECT tenant_id, receipt_key, body_digest, phase, changed_at, archived_at '
+             'FROM telegram_pilot_receipts ORDER BY tenant_id, receipt_key')
+    with psycopg.connect(owner_url) as source:
+        expected = source.execute(query).fetchall()
+        source_name = source.info.dbname
+    assert source_name.startswith('receipt_test_')
+    with psycopg.connect('postgresql://postgres@/postgres?' + address, autocommit=True) as ctl:
+        ctl.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(restored)))
+        try:
+            subprocess.run(['pg_dump', *args, '--format=custom', '--file', str(archive), source_name],
+                           env=env, check=True, capture_output=True, text=True, timeout=30)
+            subprocess.run(['pg_restore', *args, '--exit-on-error', '--single-transaction', '--dbname',
+                            restored, str(archive)], env=env, check=True, capture_output=True, text=True, timeout=30)
+            with psycopg.connect(f'postgresql://postgres@/{restored}?{address}') as dest:
+                assert dest.execute(query).fetchall() == expected
+                assert dest.execute('SELECT version_num FROM alembic_version').fetchone() == ('0057_tg_receipt_retention',)
+                assert dest.execute("SELECT relrowsecurity, relforcerowsecurity FROM pg_class "
+                                    "WHERE oid = 'telegram_pilot_receipts'::regclass").fetchone() == (True, True)
+            monkeypatch.setenv('DATABASE_URL', f'postgresql://rex_receipt_fixture@/{restored}?{address}')
+            with db_session(tenant_id=tenant) as c:
+                assert {str(r['tenant_id']) for r in c.execute('SELECT tenant_id FROM telegram_pilot_receipts').fetchall()} == {tenant}
+                assert not c.execute("SELECT has_table_privilege(current_user, 'telegram_pilot_receipts', 'DELETE') AS allowed").fetchone()['allowed']
+            assert counts(other) == dict(active=1, archive=0, admitted=0, pending=1)
+            assert step(101, 'receive') == 'complete'
+            assert step(102, 'start') == 'in_doubt'
+            assert step(103, 'receive') == 'pending'
+        finally:
+            ctl.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(restored)))
+            archive.unlink(missing_ok=True)
+
+
 def test_full_indeterminate_has_no_rotation_or_admission(pg,monkeypatch):
     tenant, _, _ = pg
     monkeypatch.setattr(ledger,'_CAP',3)

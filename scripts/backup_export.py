@@ -40,6 +40,8 @@ EXPORT_EXCLUDED = {
     "audit_chain_heads": "chain head, rebuilt from audit_events",
     "web_search_usage": "operational daily counter",
     "telegram_links": "channel binding, re-link after restore", "telegram_link_codes": "credential",
+    "telegram_pilot_receipts": "operational replay ledger; preserve with the private PostgreSQL backup and receipt identity",
+    "gmail_draft_reviews": "private local review/attempt journal; not portable user content",
     "monitors": "re-creatable watcher config with runtime state",
     "email_login_codes": "credential", "invite_codes": "credential", "password_reset_tokens": "credential",
     "refresh_tokens": "credential", "oauth_tokens": "credential", "oauth_states": "credential",

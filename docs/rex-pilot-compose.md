@@ -11,6 +11,14 @@ This is the isolated, chat-only review target. It is not a drop-in replacement f
 
 The local Python lifespan test uses the full guarded app, a PostgreSQL Unix socket and synthetic transport with the runtime role, including pooled startup and cleanup. It is not a Docker runtime, managed TLS, live Telegram delivery, or mixed-instance drain proof. Do not use that test as approval to deploy.
 
+## Receipt backup and restore
+
+The manual JSON export is not a pilot disaster-recovery backup. It excludes the Telegram receipt ledger and the local Gmail review/attempt journal. Until the tenant-export scope repair has been reviewed and released, do not rely on the manual export's `--tenant` flag as a privacy boundary in a multi-tenant database.
+
+Back up the isolated pilot database privately, including schema and all receipt rows, using the approved PostgreSQL backup path. Keep the exact bot, tenant and receipt-key identity in their approved storage, separate from the dump. Restoring a dump with another key, an empty ledger, or stale state behind previously admitted updates does not prove continuity. Keep ingress closed until the ledger and indeterminate effects are reconciled. Do not use the app role to take the full backup or hand out a dump as a user export.
+
+The local integration rehearsal uses `pg_dump` and `pg_restore` over a private Unix socket into a new throwaway database. With the same synthetic receipt identity, it checks exact rows, archive markers, Alembic stamp, tenant RLS, no runtime delete permission, and preservation of completed, pending and in-doubt outcomes. Have same-major or compatible PostgreSQL client tools on `PATH` when running this opt-in test. This does not validate a hosted restore, database-role recreation, permissions on another host, backup encryption, or the freshness of any real backup. After an approved restore, recheck the start gate and privileges below before opening ingress.
+
 ## Startup gate and database privileges
 
 Rex starts closed to HTTP until the guarded lifespan completes both the receipt-schema check and the application's normal startup. Uvicorn must run with `--lifespan on`; a preview adapter that skips lifespan must remain unavailable, not bypass this gate. Confirm a protected preview actually runs the required lifespan before treating any endpoint as usable. A closed response is intentionally generic and does not identify the database, role or revision.

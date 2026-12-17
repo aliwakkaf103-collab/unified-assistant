@@ -73,6 +73,13 @@ class TestBackup(unittest.TestCase):
             self.assertIn(table, payload["tables"])
         self.assertTrue(all(t not in payload["tables"] for t in ("tool_connections", "device_tokens")))
 
+    def test_operational_review_and_receipt_journals_are_explicitly_not_portable(self):
+        payload = mod.export(self.conn)
+        for table in ("gmail_draft_reviews", "telegram_pilot_receipts"):
+            self.assertTrue(mod.EXPORT_EXCLUDED[table], table)
+            self.assertNotIn(table, payload["tables"])
+            self.assertNotIn(table, payload["counts"])
+
     def test_user_scoped_tables_filtered_by_tenant_membership(self):
         tid = self.conn.execute("SELECT id FROM tenants LIMIT 1").fetchone()["id"]
         payload = mod.export(self.conn, tid)
