@@ -1022,9 +1022,17 @@ def active_tenant_ids() -> list[str]:
 
 
 @contextmanager
-def db_session(db_url: str | None = None, *, tenant_id: str | None = None, pooled: bool = True) -> Iterator[DBConnection]:
+def db_session(db_url: str | None = None, *, tenant_id: str | None = None, pooled: bool = True,
+               postgres_read_committed: bool = False) -> Iterator[DBConnection]:
     conn = get_connection(db_url, pooled=pooled)
     try:
+        if postgres_read_committed:
+            if conn.dialect != "postgresql":
+                raise RuntimeError("The requested isolation is PostgreSQL-only")
+            # Must be the first transaction SQL, before even the tenant context.
+            # A writer waiting on its advisory lock needs a fresh snapshot after
+            # acquiring it, regardless of ambient cluster/session defaults.
+            conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         if tenant_id:
             conn.set_tenant_context(tenant_id)
         yield conn

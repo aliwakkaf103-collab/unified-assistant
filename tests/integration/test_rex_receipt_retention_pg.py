@@ -1,0 +1,287 @@
+"""Opt-in real PostgreSQL invariants, with a private, throwaway Unix socket only."""
+import importlib
+import os
+import stat
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import quote
+from uuid import uuid4
+
+import pytest
+import psycopg
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from psycopg import sql
+from sqlalchemy import create_engine
+
+from app import telegram_pilot_pg as ledger
+from app import telegram_channel as telegram
+from app.db import db_session
+from app.deps import ApiError
+
+
+def fixture_socket():
+    socket = os.getenv('REX_RECEIPT_TEST_SOCKET')
+    if not socket:
+        pytest.skip('start isolated PostgreSQL with a private socket, then set REX_RECEIPT_TEST_SOCKET')
+    path = Path(socket).resolve()
+    assert path.is_relative_to('/tmp') and path.stat().st_uid == os.getuid()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o700
+    assert (path / '.s.PGSQL.55481').is_socket()
+    return path
+
+
+@pytest.fixture
+def pg(monkeypatch):
+    path = fixture_socket()
+    db = 'receipt_test_' + uuid4().hex
+    tenant, other = uuid4(), uuid4()
+    address = f'host={quote(str(path), safe="")}&port=55481'
+    ctl = psycopg.connect('postgresql://postgres@/postgres?' + address, autocommit=True)
+    try:
+        ctl.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(db)))
+        owner_url = f'postgresql://postgres@/{db}?{address}'
+        engine = create_engine(owner_url.replace('postgresql:', 'postgresql+psycopg:',1))
+        with engine.begin() as c:
+            c.exec_driver_sql('CREATE TABLE tenants (id UUID PRIMARY KEY, slug TEXT NOT NULL, status TEXT NOT NULL)')
+            c.exec_driver_sql('GRANT SELECT ON tenants TO rex_receipt_fixture')
+            with Operations.context(MigrationContext.configure(c)):
+                importlib.import_module('migrations.versions.0056_telegram_pilot_receipts').upgrade()
+                c.exec_driver_sql("INSERT INTO tenants(id,slug,status) VALUES (%s,'retention-fixture','active'),(%s,'other-fixture','active')", (tenant,other))
+                # Seed a row under the old schema. The upgrade must not erase it,
+                # mark it retired, or modify either digest or its phase.
+                c.exec_driver_sql("INSERT INTO telegram_pilot_receipts(tenant_id,receipt_key,body_digest,phase) VALUES (%s, repeat('b',64), repeat('c',64), 'pending')", (other,))
+                importlib.import_module('migrations.versions.0057_telegram_pilot_receipt_retention').upgrade()
+        engine.dispose()
+        for k,v in {'DATABASE_URL':f'postgresql://rex_receipt_fixture@/{db}?{address}',
+                    'APP_ENV':'test','DB_POOL_ENABLED':'false','POSTGRES_ENFORCE_APP_ROLE':'true',
+                    'A30_PILOT_TELEGRAM_OWNER_ID':'101','A30_PILOT_TELEGRAM_TENANT_SLUG':'retention-fixture',
+                    'TELEGRAM_BOT_TOKEN':'102:inert-fixture','A30_PILOT_RECEIPT_KEY':'a'*64,
+                    'A30_PILOT_RECEIPT_STORE':'postgres'}.items():
+            monkeypatch.setenv(k,v)
+        yield str(tenant),str(other),owner_url
+    finally:
+        ctl.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(db)))
+        ctl.close()
+
+
+def event(n, text='synthetic text'):
+    return {'update_id':n,'message':{'text':text,'from':{'id':101,'is_bot':False},'chat':{'id':101,'type':'private'}}}
+
+
+def step(n, op, text='synthetic text'):
+    return ledger.transition(event(n,text), 'retention-fixture', op)
+
+
+def finish(n):
+    assert [step(n,x) for x in ['receive','start','finish']] == ['pending','admitted','complete']
+
+
+def counts(t):
+    with db_session(tenant_id=t) as c:
+        return dict(c.execute("""SELECT count(*) FILTER(WHERE archived_at IS NULL) AS active,
+             count(*) FILTER(WHERE archived_at IS NOT NULL) AS archive,
+             count(*) FILTER(WHERE phase='admitted') AS admitted,
+             count(*) FILTER(WHERE phase='pending') AS pending FROM telegram_pilot_receipts""").fetchone())
+
+
+def bulk(t, n, phase):
+    with db_session(tenant_id=t) as c:
+        c.execute("""INSERT INTO telegram_pilot_receipts(tenant_id,receipt_key,body_digest,phase,changed_at)
+            SELECT ?, lpad(to_hex(i),64,'0'), repeat('a',64), ?, '2099-01-01T00:00:00Z'
+            FROM generate_series(1,?) i""",(t,phase,n))
+
+
+def test_real_cap_rotates_only_complete_and_keeps_same_receipt(pg, monkeypatch):
+    tenant, other, _ = pg
+    finish(1)
+    assert step(2,'receive') == 'pending'
+    assert step(3,'receive') == 'pending' and step(3,'start') == 'admitted'
+    bulk(tenant,2045,'complete')
+    bulk(other,5,'complete')
+    assert counts(tenant)['active'] == 2048
+    assert step(4,'receive') == 'pending'
+    assert counts(tenant) == dict(active=1921, archive=128, admitted=1, pending=2)
+    with db_session(tenant_id=tenant) as c:
+        total = c.execute("SELECT count(*) AS n FROM telegram_pilot_receipts WHERE tenant_id = ?", (tenant,)).fetchone()["n"]
+    assert total == 2049  # the old build would fail closed at its total-row cap
+    assert counts(other) == dict(active=6, archive=0, admitted=0, pending=1)
+    with db_session(tenant_id=other) as c:
+        old = c.execute("SELECT body_digest,phase,archived_at FROM telegram_pilot_receipts WHERE receipt_key = ?", ('b'*64,)).fetchone()
+    assert dict(old) == dict(body_digest='c'*64,phase='pending',archived_at=None)
+    assert [step(1, op) for op in ('receive','start','finish')] == ['complete']*3
+    assert step(1,'receive','different synthetic text') == 'conflict'
+    assert step(2,'receive') == 'pending' and step(3,'start') == 'in_doubt'
+    monkeypatch.setattr(telegram,'process_update',lambda *_:pytest.fail('completed receipt dispatched again'))
+    telegram._handle_pilot_update(event(1),'retention-fixture',None)
+    # A separate Python process has no in-memory Telegram dedupe from this run.
+    packages = ('apps/api','apps/worker','packages/domain','packages/contracts','packages/policies',
+                'packages/providers','packages/persona','packages/helpers','packages/jobs','packages/voice')
+    root = Path(__file__).resolve().parents[2]
+    program = """
+from app.telegram_pilot_pg import transition
+from app.telegram_channel import _seen_updates
+assert not _seen_updates
+update = {'update_id':1,'message':{'text':'synthetic text','from':{'id':101,'is_bot':False},'chat':{'id':101,'type':'private'}}}
+assert transition(update,'retention-fixture','receive') == 'complete'
+print('cold receipt survived a fresh process')
+"""
+    names = ('PATH','HOME','DATABASE_URL','APP_ENV','DB_POOL_ENABLED','POSTGRES_ENFORCE_APP_ROLE',
+             'A30_PILOT_TELEGRAM_OWNER_ID','A30_PILOT_TELEGRAM_TENANT_SLUG','TELEGRAM_BOT_TOKEN','A30_PILOT_RECEIPT_KEY')
+    clean = {key:os.environ[key] for key in names if key in os.environ}
+    local_guard = os.environ.get('PYTHONPATH','')
+    clean['PYTHONPATH'] = os.pathsep.join((*[str(root / p) for p in packages], local_guard))
+    run = subprocess.run([sys.executable,'-c',program],cwd=root,env=clean,timeout=12,capture_output=True,text=True)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == 'cold receipt survived a fresh process'
+
+
+def test_full_indeterminate_has_no_rotation_or_admission(pg,monkeypatch):
+    tenant, _, _ = pg
+    monkeypatch.setattr(ledger,'_CAP',3)
+    assert step(1,'receive') == 'pending' and step(1,'start') == 'admitted'
+    bulk(tenant,2,'pending')
+    with pytest.raises(ApiError) as error:
+        step(2,'receive')
+    assert error.value.status_code == 503
+    assert counts(tenant) == dict(active=3,archive=0,admitted=1,pending=2)
+
+
+def test_concurrent_admissions_rotate_and_dispatch_at_most_once(pg,monkeypatch):
+    tenant, _, _ = pg
+    monkeypatch.setattr(ledger,'_CAP',3)
+    bulk(tenant,3,'complete')
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(lambda _:step(2,'receive'),range(4))) == ['pending']*4
+        starts = list(pool.map(lambda _:step(2,'start'),range(4)))
+    assert sorted(starts) == ['admitted','in_doubt','in_doubt','in_doubt']
+    assert counts(tenant) == dict(active=1,archive=3,admitted=1,pending=0)
+
+
+def test_rotation_rolls_back_with_refused_new_receipt(pg,monkeypatch):
+    tenant,_,owner_url = pg
+    monkeypatch.setattr(ledger,'_CAP',3)
+    bulk(tenant,3,'complete')
+    with psycopg.connect(owner_url) as c:
+        c.execute("ALTER TABLE telegram_pilot_receipts ADD CONSTRAINT fixture_refuses_new CHECK (phase != 'pending') NOT VALID")
+    with pytest.raises(ApiError) as error:
+        step(2,'receive')
+    assert error.value.status_code == 503
+    assert counts(tenant) == dict(active=3,archive=0,admitted=0,pending=0)
+
+
+def test_runtime_cannot_archive_pending_or_delete(pg):
+    tenant, _, _ = pg
+    assert step(2,'receive') == 'pending'
+    with pytest.raises(psycopg.errors.CheckViolation):
+        with db_session(tenant_id=tenant) as c:
+            c.execute('UPDATE telegram_pilot_receipts SET archived_at = now()')
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with db_session(tenant_id=tenant) as c:
+            c.execute('DELETE FROM telegram_pilot_receipts')
+    assert counts(tenant) == dict(active=1,archive=0,admitted=0,pending=1)
+
+
+def test_runtime_only_mutates_receipt_state_for_own_tenant(pg):
+    tenant, other, _ = pg
+    bulk(tenant,1,'complete')
+    bulk(other,1,'complete')  # identical composite-key suffix in a different tenant
+    with db_session(tenant_id=tenant) as c:
+        assert c.execute('SELECT current_user AS name').fetchone()['name'] == 'ai_app_user'
+        assert c.execute('SELECT count(*) AS n FROM telegram_pilot_receipts WHERE tenant_id = ?', (other,)).fetchone()['n'] == 0
+        assert c.execute('UPDATE telegram_pilot_receipts SET archived_at=now() WHERE tenant_id = ?', (other,)).rowcount == 0
+        for field in ('receipt_key','body_digest','tenant_id'):
+            assert not c.execute('SELECT has_column_privilege(current_user, ?, ?, ?) AS allowed',('telegram_pilot_receipts',field,'UPDATE')).fetchone()['allowed']
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with db_session(tenant_id=tenant) as c:
+            c.execute("INSERT INTO telegram_pilot_receipts(tenant_id,receipt_key,body_digest,phase) VALUES (?,repeat('d',64),repeat('e',64),'pending')",(other,))
+    assert counts(other) == dict(active=2,archive=0,admitted=0,pending=1)
+
+
+def test_different_key_writers_race_on_last_slot_at_nondefault_isolation(pg,monkeypatch):
+    tenant, _, _ = pg
+    monkeypatch.setattr(ledger,'_CAP',3)
+    monkeypatch.setenv('PGOPTIONS','-c default_transaction_isolation=repeatable\\ read')
+    with db_session(tenant_id=tenant) as c:
+        assert c.execute('SHOW transaction_isolation').fetchone()['transaction_isolation'] == 'repeatable read'
+    with db_session(tenant_id=tenant,postgres_read_committed=True) as c:
+        assert c.execute('SHOW transaction_isolation').fetchone()['transaction_isolation'] == 'read committed'
+    assert step(1,'receive') == 'pending'
+    assert step(2,'receive') == 'pending'
+    finish(3)
+    def receive(n):
+        try:
+            return step(n,'receive')
+        except ApiError as exc:
+            return exc.status_code
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results=list(pool.map(receive,range(4,8)))
+    assert results.count('pending') == 1 and results.count(503) == 3
+    assert counts(tenant) == dict(active=3,archive=1,admitted=0,pending=3)
+
+
+def test_full_receipt_ledger_returns_503_from_real_webhook(pg, monkeypatch):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    tenant, _, _ = pg
+    monkeypatch.setattr(ledger,'_CAP',2)
+    monkeypatch.setenv('A30_REX_PRIVATE_CHAT_ONLY','1')
+    monkeypatch.setenv('TELEGRAM_WEBHOOK_SECRET','inert_webhook_secret_for_local_test_only')
+    bulk(tenant,2,'pending')
+    monkeypatch.setattr(telegram,'process_update',lambda *_: pytest.fail('full ledger dispatched an update'))
+    app = FastAPI()
+    @app.post('/fixture')
+    async def receive(request: Request):
+        return await telegram._webhook(request,'retention-fixture')
+    from fastapi.responses import JSONResponse
+    @app.exception_handler(ApiError)
+    async def api_error(request, exc):
+        return JSONResponse({'error':exc.code},status_code=exc.status_code)
+    response=TestClient(app).post('/fixture',json=event(1),headers={telegram.SECRET_HEADER:'inert_webhook_secret_for_local_test_only'})
+    assert response.status_code == 503
+    assert counts(tenant) == dict(active=2,archive=0,admitted=0,pending=2)
+
+
+@pytest.mark.parametrize('fresh', [True, False])
+def test_real_alembic_version_stamp_and_migration_lock(fresh):
+    """Use the repository's Alembic environment, not direct op.upgrade calls."""
+    path = fixture_socket()
+    address = f'host={quote(str(path),safe="")}&port=55481'
+    root = Path(__file__).resolve().parents[2]
+    name = 'receipt_alembic_' + uuid4().hex
+    ctl = psycopg.connect('postgresql://postgres@/postgres?' + address, autocommit=True)
+    try:
+        ctl.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(name)))
+        url = f'postgresql://postgres@/{name}?{address}'
+        with psycopg.connect(url) as c:
+            c.execute('CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pgcrypto')
+        env = {**{k:os.environ[k] for k in ('PATH','HOME') if k in os.environ}, 'PGHOST':str(path),'PGPORT':'55481',
+               'PGOPTIONS':'-c statement_timeout=30000','DATABASE_URL':f'postgresql://postgres@/{name}',
+               'POSTGRES_APP_PASSWORD':'local-only-alembic-synthetic-fixture'}
+        def upgrade(revision):
+            return subprocess.run([sys.executable,'-m','alembic','-c','migrations/alembic.ini','upgrade',revision],
+                                  cwd=root,env=env,timeout=20,capture_output=True,text=True)
+        if not fresh:
+            prior = upgrade('0056_telegram_pilot_receipts')
+            assert prior.returncode == 0, prior.stderr[-3500:]
+            with psycopg.connect(url) as c:
+                tenant = c.execute("INSERT INTO tenants(slug,name) VALUES ('lock-fixture','Fixture') RETURNING id").fetchone()[0]
+                c.execute("INSERT INTO telegram_pilot_receipts(tenant_id,receipt_key,body_digest,phase) VALUES (%s,repeat('a',64),repeat('b',64),'admitted')",(tenant,))
+            with psycopg.connect(url) as c:
+                c.execute('LOCK TABLE telegram_pilot_receipts IN SHARE MODE')
+                locked = upgrade('head')
+                assert locked.returncode != 0 and 'lock timeout' in locked.stderr
+                assert c.execute('SELECT version_num FROM alembic_version').fetchone()[0] == '0056_telegram_pilot_receipts'
+                assert c.execute("SELECT count(*) FROM information_schema.columns WHERE table_name='telegram_pilot_receipts' AND column_name='archived_at'").fetchone()[0] == 0
+        done = upgrade('head')
+        assert done.returncode == 0, done.stderr[-3500:]
+        with psycopg.connect(url) as c:
+            assert c.execute('SELECT version_num FROM alembic_version').fetchone()[0] == '0057_tg_receipt_retention'
+            assert c.execute("SELECT character_maximum_length FROM information_schema.columns WHERE table_name='alembic_version' AND column_name='version_num'").fetchone()[0] == 32
+            if not fresh:
+                assert c.execute('SELECT receipt_key,body_digest,phase,archived_at FROM telegram_pilot_receipts').fetchone() == ('a'*64,'b'*64,'admitted',None)
+    finally:
+        ctl.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(name)))
+        ctl.close()

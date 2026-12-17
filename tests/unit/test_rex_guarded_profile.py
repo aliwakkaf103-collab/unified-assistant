@@ -140,6 +140,7 @@ def test_receipt_capacity_stays_fail_closed_and_logs_only_counts(monkeypatch):
     monkeypatch.setattr(ledger,'log_event',log_event)
     conn = Mock(dialect='postgresql')
     conn.execute.return_value.fetchone.side_effect = [{'id':'test'}, None, {'n':2048}]
+    conn.execute.return_value.rowcount = 0
     @contextmanager
     def db_session(*args, **kwargs):
         yield conn
@@ -148,4 +149,5 @@ def test_receipt_capacity_stays_fail_closed_and_logs_only_counts(monkeypatch):
         ledger.transition({'update_id':1},'fixture','receive')
     assert error.value.status_code == 503
     assert not any('INSERT INTO' in c.args[0] or 'DELETE FROM' in c.args[0] for c in conn.execute.call_args_list)
+    assert any("phase = 'complete'" in c.args[0] for c in conn.execute.call_args_list)
     log_event.assert_called_once_with('telegram.pilot_receipt_capacity',state='full',remaining=0)

@@ -12,6 +12,7 @@ from app.deps import ApiError
 from app.observability import log_event
 
 _CAP = 2048
+_ROTATE_BATCH = 128
 
 
 def _unavailable() -> ApiError:
@@ -67,13 +68,13 @@ def transition(update, slug: str, operation: str) -> str:
     key = hmac.new(secret, f"key:{slug}:{bot}:{update['update_id']}".encode(), hashlib.sha256).hexdigest()
     digest = hmac.new(secret, b"body:" + body, hashlib.sha256).hexdigest()
     try:
-        with db_session() as conn:
+        with db_session(postgres_read_committed=True) as conn:
             _prepare(conn)
             tenant = conn.execute("SELECT id FROM tenants WHERE slug = ? AND status = 'active'", (slug,)).fetchone()
         if tenant is None:
             return "invalid"
         tenant_id = str(tenant["id"])
-        with db_session(tenant_id=tenant_id) as conn:
+        with db_session(tenant_id=tenant_id, postgres_read_committed=True) as conn:
             _prepare(conn)
             # Serialize admissions to this small pilot ledger, including the quota check.
             # Transaction exits and COMMIT finishes before an "admitted" outcome is visible to callers.
@@ -83,29 +84,65 @@ def transition(update, slug: str, operation: str) -> str:
             if row is None:
                 if operation != "receive":
                     return "missing"
-                total = conn.execute("SELECT count(*) AS n FROM telegram_pilot_receipts WHERE tenant_id = ?", (tenant_id,)).fetchone()
-                if total["n"] >= _CAP:
-                    log_event("telegram.pilot_receipt_capacity", state="full", remaining=0)
-                    raise _unavailable()
-                if total["n"] == _CAP * 9 // 10:
-                    log_event("telegram.pilot_receipt_capacity", state="near_limit", remaining=_CAP - total["n"] - 1)
+                active = conn.execute(
+                    "SELECT count(*) AS n FROM telegram_pilot_receipts WHERE tenant_id = ? AND archived_at IS NULL",
+                    (tenant_id,),
+                ).fetchone()["n"]
+                if active >= _CAP:
+                    rotated = _rotate_completed(conn, tenant_id)
+                    active -= rotated
+                    if active >= _CAP:
+                        log_event("telegram.pilot_receipt_capacity", state="full", remaining=0)
+                        raise _unavailable()
+                else:
+                    rotated = 0
+                if active == _CAP * 9 // 10:
+                    log_event("telegram.pilot_receipt_capacity", state="near_limit", remaining=_CAP - active - 1)
                 conn.execute("INSERT INTO telegram_pilot_receipts (tenant_id, receipt_key, body_digest, phase) VALUES (?, ?, ?, 'pending')",
                              (tenant_id, key, digest))
-                return "pending"
-            if not hmac.compare_digest(row["body_digest"], digest):
-                return "conflict"
-            phase = row["phase"]
-            if operation == "start" and phase == "pending":
-                target = "admitted"
-            elif operation == "finish" and phase == "admitted":
-                target = "complete"
+                # Exit the transaction before reporting rotation; its update
+                # and the new receipt commit or roll back together.
+                outcome = "pending"
             else:
-                return "in_doubt" if phase == "admitted" else phase
-            conn.execute("UPDATE telegram_pilot_receipts SET phase = ?, changed_at = now() WHERE tenant_id = ? AND receipt_key = ?",
-                         (target, tenant_id, key))
-            return target
+                return _advance_existing(conn, row, digest, tenant_id, key, operation)
+        if rotated:
+            log_event("telegram.pilot_receipt_capacity", state="rotated", archived=rotated, remaining=_CAP - active - 1)
+        return outcome
     except ApiError:
         raise
     except Exception:
         # Errors include an ambiguous COMMIT result. Never attempt the handler after one.
         raise _unavailable() from None
+
+
+def _rotate_completed(conn, tenant_id: str) -> int:
+    """Retire only terminal rows, under the same tenant admission lock.
+
+    The primary key, payload digest and phase stay in place permanently. A
+    retired row is still found by the same lookup before capacity is checked.
+    """
+    return conn.execute("""
+        WITH eligible AS (
+            SELECT receipt_key FROM telegram_pilot_receipts
+            WHERE tenant_id = ? AND archived_at IS NULL AND phase = 'complete'
+            ORDER BY changed_at, receipt_key LIMIT ?
+        )
+        UPDATE telegram_pilot_receipts AS r SET archived_at = now()
+        FROM eligible WHERE r.tenant_id = ? AND r.receipt_key = eligible.receipt_key
+          AND r.archived_at IS NULL AND r.phase = 'complete'
+        """, (tenant_id, _ROTATE_BATCH, tenant_id)).rowcount
+
+
+def _advance_existing(conn, row, digest: str, tenant_id: str, key: str, operation: str) -> str:
+    if not hmac.compare_digest(row["body_digest"], digest):
+        return "conflict"
+    phase = row["phase"]
+    if operation == "start" and phase == "pending":
+        target = "admitted"
+    elif operation == "finish" and phase == "admitted":
+        target = "complete"
+    else:
+        return "in_doubt" if phase == "admitted" else phase
+    conn.execute("UPDATE telegram_pilot_receipts SET phase = ?, changed_at = now() WHERE tenant_id = ? AND receipt_key = ?",
+                 (target, tenant_id, key))
+    return target
