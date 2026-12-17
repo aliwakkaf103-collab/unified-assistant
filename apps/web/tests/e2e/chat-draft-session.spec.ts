@@ -50,9 +50,13 @@ async function persistedDraft(page: import("@playwright/test").Page, account: st
       masks: raw.filter((key) => key.startsWith(`${prefix}|clear|`)).map((key) => JSON.parse(localStorage.getItem(key)!)),
     };
   }, base);
-  const active = rows.filter((row) => !masks.some((mask) => row.tick === mask.tick && row.writer === mask.writer));
-  active.sort((a, b) => b.tick - a.tick || b.writer.localeCompare(a.writer));
-  return active.length ? active[0].text || null : masks.some((mask) => mask.tick === 0 && mask.text === legacy) ? null : legacy;
+  const laterFirst = (a: { tick: number; writer: string }, b: { tick: number; writer: string }) =>
+    b.tick - a.tick || (a.writer > b.writer ? -1 : a.writer < b.writer ? 1 : 0);
+  const newest = rows.sort(laterFirst)[0];
+  const lastRetired = masks.filter((mask) => mask.tick > 0).sort(laterFirst)[0];
+  if (lastRetired && (!newest || laterFirst(newest, lastRetired) >= 0)) return null;
+  if (newest) return newest.text || null;
+  return masks.some((mask) => mask.tick === 0 && mask.text === legacy) ? null : legacy;
 }
 
 async function openSyntheticChats(page: import("@playwright/test").Page) {
@@ -494,7 +498,8 @@ test("real cross-tab expiry keeps the last valid edit for the same verified user
 test("an independently saved destination draft is never overwritten by a temporary draft", async ({ page, context }) => {
   const writer = await context.newPage();
   const chat = await openSyntheticChats(page);
-  await openSyntheticChats(writer);
+  const second = await openSyntheticChats(writer);
+  second.state.conversations.push({ ...second.state.conversations[0]!, id: "destination-c3", title: "Draft chat Destination" });
   const created = barrier(), finish = barrier();
   const messagePosts: string[] = [];
   await page.route("**/api/v1/conversations", async (route) => {
@@ -508,12 +513,24 @@ test("an independently saved destination draft is never overwritten by a tempora
     return route.fallback();
   });
   await chat.start();
-  await writer.goto("/");
+  await second.start();
+  await second.open("Destination");
   await chat.composer.fill("First tab unsent draft");
   await chat.send();
   await created.wait;
-  await writer.evaluate(() => localStorage.setItem("a30_conv_draft_u_u1_destination-c3", "Independently saved newer draft"));
-  await expect.poll(() => page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_destination-c3"))).toBe("Independently saved newer draft");
+  await second.composer.fill("Independently saved newer draft");
+  const actualRevision = () => page.evaluate(() => {
+    const stem = "a30_conv_draft_u_u1_destination-c3|draft|";
+    return Object.keys(localStorage).some((key) => {
+      if (!key.startsWith(stem)) return false;
+      const stored = localStorage.getItem(key);
+      if (!stored) return false;
+      const record = JSON.parse(stored);
+      return record.text === "Independently saved newer draft" && Number.isSafeInteger(record.tick) && record.tick > 0 &&
+        typeof record.writer === "string" && record.writer.length > 0 && key === stem + record.writer;
+    });
+  });
+  await expect.poll(actualRevision).toBe(true);
   finish.open();
   await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toBeVisible();
   expect({ temp: await persistedDraft(page, "u1", "new"), target: await persistedDraft(page, "u1", "destination-c3") })
@@ -652,4 +669,166 @@ test("a completed send in one tab cannot remove another tab's newer draft", asyn
   await expect(b.composer).toHaveValue("Newer text in tab B must remain unsent");
   expect(await persistedDraft(page,"u1","c1")).toBe("Newer text in tab B must remain unsent");
   expect(count).toBe(1);
+});
+
+
+test("an acknowledged newer send does not reopen an older draft", async ({ page, context }) => {
+  const peer = await context.newPage();
+  const a = await openSyntheticChats(page), b = await openSyntheticChats(peer);
+  let count = 0;
+  await page.route("**/api/v1/conversations/c1/messages", (route) => {
+    if (route.request().method() === "POST") count++;
+    return route.fallback();
+  });
+  await a.start();
+  await b.start();
+  await a.open("One");
+  await b.open("One");
+  await b.composer.fill("Earlier tab text should not become an active draft again");
+  await a.composer.fill("Newest draft sent exactly once");
+  await a.send();
+  await expect(page.getByRole("log").getByText("Newest draft sent exactly once", { exact: true })).toBeVisible();
+  await expect(a.composer).toHaveValue("");
+  await page.reload();
+  await a.open("One");
+  await expect(a.composer).toHaveValue("");
+  const retained = await page.evaluate(() => Object.keys(localStorage).some((key) =>
+    key.startsWith("a30_conv_draft_u_u1_c1|draft|") &&
+    (localStorage.getItem(key) || "").includes("Earlier tab text should not become an active draft again")));
+  expect(retained).toBe(true);
+  expect(count).toBe(1);
+});
+
+
+test("an edit made before clicking Open remains in the original editor", async ({ page }) => {
+  const a = await openSyntheticChats(page);
+  let opened = 0;
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("a30_conv_draft_u_u1_pre-click-edit|draft|")) throw new Error("Fixture destination write failed");
+      save.call(this, key, value);
+    };
+  });
+  await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 201, json: { data: { id: "pre-click-edit" } } }) : route.fallback());
+  await page.route("**/api/v1/conversations/pre-click-edit/messages?*", (route) => {
+    opened++;
+    return route.fulfill({ json: { data: { items: [], prev_cursor: null } } });
+  });
+  await a.start();
+  await a.composer.fill("Text from the unsent attempt");
+  await a.send();
+  const open = page.getByRole("button", { name: "Open empty chat" });
+  await expect(open).toBeVisible();
+  await a.composer.fill("Newer text typed before clicking Open");
+  await expect.poll(() => persistedDraft(page, "u1", "new")).toBe("Newer text typed before clicking Open");
+  await open.click();
+  await expect(page.getByText("Keep your unsent text and files here before opening the empty chat.", { exact: true })).toBeVisible();
+  await expect(open).toBeVisible();
+  await expect(a.composer).toHaveValue("Newer text typed before clicking Open");
+  expect(opened).toBe(0);
+});
+
+test("an unreadable destination draft cannot open a blank editor or dismiss recovery", async ({ page }) => {
+  const a = await openSyntheticChats(page);
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    const read = Storage.prototype.getItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("a30_conv_draft_u_u1_unread-destination|draft|")) throw new Error("Fixture destination write failed");
+      save.call(this, key, value);
+    };
+    Storage.prototype.getItem = function (key) {
+      if (key === "a30_conv_draft_u_u1_unread-destination") throw new Error("Fixture destination read failed");
+      return read.call(this, key);
+    };
+  });
+  await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 201, json: { data: { id: "unread-destination" } } }) : route.fallback());
+  await page.route("**/api/v1/conversations/unread-destination/messages?*", (route) => route.fulfill({ json: { data: { items: [], prev_cursor: null } } }));
+  await a.start();
+  await a.composer.fill("Verified original text; destination storage unreadable");
+  await a.send();
+  const open = page.getByRole("button", { name: "Open empty chat" });
+  await expect(open).toBeVisible();
+  await open.click();
+  await expect(page.getByRole("alert")).toContainText("The draft save in the new chat could not be verified");
+  await expect(open).toBeVisible();
+  await expect(a.composer).toHaveValue("Verified original text; destination storage unreadable");
+});
+
+test("without Web Locks, a written but unverified cleanup retains recoverable text across reload", async ({ page }) => {
+  const a = await openSyntheticChats(page);
+  let posted = 0;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "locks", { value: undefined });
+    const save = Storage.prototype.setItem;
+    const read = Storage.prototype.getItem;
+    let failReadback = "";
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("a30_conv_draft_u_u1_new|clear|")) failReadback = key;
+      save.call(this, key, value);
+    };
+    Storage.prototype.getItem = function (key) {
+      if (key === failReadback) { failReadback = ""; throw new Error("Fixture transient readback failure"); }
+      return read.call(this, key);
+    };
+  });
+  await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 201, json: { data: { id: "retained-after-reload" } } }) : route.fallback());
+  await page.route("**/api/v1/conversations/retained-after-reload/messages", (route) => {
+    if (route.request().method() === "POST") posted++;
+    return route.fallback();
+  });
+  await a.start();
+  expect(await page.evaluate(() => navigator.locks === undefined)).toBe(true);
+  await a.composer.fill("Retained even after cleanup readback failed");
+  await a.send();
+  await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toBeVisible();
+  expect(await persistedDraft(page, "u1", "new")).toBeNull();
+  await page.reload();
+  const review = page.getByRole("button", { name: "Review saved copies" });
+  await expect(review).toBeVisible();
+  await review.click();
+  await expect(page.getByRole("region", { name: "Review saved copies" }).getByText("Retained even after cleanup readback failed", { exact: true })).toHaveCount(2);
+  expect(posted).toBe(0);
+});
+
+
+test("an interrupted attempt restores uncertainty and cannot implicitly resend", async ({ page }) => {
+  const a = await openSyntheticChats(page);
+  const dispatched = barrier(), finish = barrier();
+  let posted = 0, reads = 0;
+  await page.route("**/api/v1/conversations/unknown-delivery/messages?*", (route) => {
+    reads++;
+    return route.fulfill({ json: { data: { items: [], prev_cursor: null } } });
+  });
+  await page.route("**/api/v1/conversations", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    a.state.conversations.push({ ...a.state.conversations[0]!, id: "unknown-delivery", title: "Pending fixture chat" });
+    return route.fulfill({ status: 201, json: { data: { id: "unknown-delivery" } } });
+  });
+  await page.route("**/api/v1/conversations/unknown-delivery/messages", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posted++;
+    dispatched.open();
+    await finish.wait;
+    await route.abort().catch(() => {});
+  });
+  await a.start();
+  await a.composer.fill("Delivery was still pending when the fixture reloaded");
+  await a.send();
+  await dispatched.wait;
+  await page.reload();
+  finish.open();
+  await expect(page.getByText("A new chat was created, but we could not verify whether the message was sent.", { exact: true })).toBeVisible();
+  await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Review saved copies" }).click();
+  await expect(page.getByRole("region", { name: "Review saved copies" }).getByText("Delivery was still pending when the fixture reloaded", { exact: true })).toHaveCount(2);
+  await page.getByRole("button", { name: "Open chat", exact: true }).click();
+  await expect.poll(() => reads).toBe(1);
+  await expect(page.getByRole("button", { name: "Back" }).getByText("Pending fixture chat", { exact: true })).toBeVisible();
+  await expect(page.getByText("A new chat was created, but we could not verify whether the message was sent.", { exact: true })).toBeVisible();
+  expect(posted).toBe(1);
 });

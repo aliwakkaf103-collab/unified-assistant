@@ -53,6 +53,9 @@ function key(id: string | null | undefined): string {
 // overwrites/removes a different tab's data, and survives page expiry.
 export type DraftSnapshot = Readonly<{ tick: number; writer: string; text: string }>;
 export type DraftMove = "moved" | "sourceChanged" | "destinationUncertain" | "cleanupUncertain";
+export type DraftRecovery = Readonly<{ id: string; reason: Exclude<DraftMove, "moved"> | "pending"; attempted: DraftSnapshot }>;
+const recoveryReasons = new Set<string>(["pending", "sourceChanged", "destinationUncertain", "cleanupUncertain"]);
+const validSlot = (s: string) => /^[A-Za-z0-9-]+$/.test(s);
 const empty: DraftSnapshot = { tick: 0, writer: "", text: "" };
 let revisionTick = 0;
 
@@ -64,23 +67,28 @@ export function sameDraft(a: DraftSnapshot | null, b: DraftSnapshot | null): boo
   return a !== null && b !== null && a.tick === b.tick && a.writer === b.writer && a.text === b.text;
 }
 
+function snapshotValue(input: unknown): DraftSnapshot | null {
+  const data = input as Partial<DraftSnapshot> | null;
+  if (!data || !Number.isSafeInteger(data.tick) || (data.tick ?? -1) < 0 ||
+      typeof data.writer !== "string" || typeof data.text !== "string") return null;
+  return data as DraftSnapshot;
+}
+
 function parse(raw: string | null): DraftSnapshot | null {
   if (raw === null) return null;
   try {
-    const data = JSON.parse(raw) as Partial<DraftSnapshot> | null;
-    if (!data || !Number.isSafeInteger(data.tick) || (data.tick ?? -1) < 0 ||
-        typeof data.writer !== "string" || typeof data.text !== "string") return null;
-    return data as DraftSnapshot;
+    return snapshotValue(JSON.parse(raw));
   } catch { return null; }
 }
 
-function inspect(id: string | null | undefined): DraftSnapshot | null {
+function inspect(id: string | null | undefined): { active: DraftSnapshot; latestTick: number } | null {
   const base = key(id);
   if (!base) return null;
   try {
     const legacy = localStorage.getItem(base);
-    const records: DraftSnapshot[] = legacy === null ? [] : [{ ...empty, text: legacy }];
-    const clears: DraftSnapshot[] = [];
+    let latest = legacy === null ? empty : { ...empty, text: legacy };
+    let retired = empty;
+    let legacyCleared = false;
     const prefix = `${base}|`;
     for (let i = 0; i < localStorage.length; i++) {
       const entry = localStorage.key(i);
@@ -89,25 +97,36 @@ function inspect(id: string | null | undefined): DraftSnapshot | null {
       if (!suffix.startsWith("draft|") && !suffix.startsWith("clear|")) continue;
       const row = parse(localStorage.getItem(entry));
       if (!row) return null;
-      (suffix.startsWith("draft|") ? records : clears).push(row);
+      if (suffix.startsWith("draft|")) {
+        if (compare(row, latest) > 0) latest = row;
+      } else if (row.tick === 0) {
+        // Legacy drafts have no revision identity. Match the exact older text.
+        if (legacy === row.text) legacyCleared = true;
+      } else if (compare(row, retired) > 0) {
+        retired = row;
+      }
     }
-    const visible = records.filter((row) => !clears.some((mark) => row.tick === 0 || mark.tick === 0
-      ? sameDraft(row, mark) : row.tick === mark.tick && row.writer === mark.writer)).sort(compare);
-    return visible[visible.length - 1] || empty;
+    // Do not fall back to a superseded version when the highest revision is
+    // retired. Its marker is a durable ordering boundary even after pruning
+    // the acknowledged writer's own copy. Earlier copies remain on disk for
+    // exact recovery; a higher independent revision still wins.
+    const pastBoundary = retired.tick > 0 && compare(latest, retired) <= 0;
+    const active = pastBoundary || (latest.tick === 0 && legacyCleared) ? empty : latest;
+    return { active, latestTick: Math.max(latest.tick, retired.tick) };
   } catch { return null; }
 }
 
-function storeRevision(k: string, snapshot: DraftSnapshot): boolean {
-  const value = JSON.stringify(snapshot);
+function storeVerified(k: string, record: DraftSnapshot | DraftRecovery): boolean {
+  const value = JSON.stringify(record);
   try {
     localStorage.setItem(k, value);
     return localStorage.getItem(k) === value;
   } catch { return false; }
 }
 
-function nextSnapshot(previous: DraftSnapshot | null, writer: string, text: string): DraftSnapshot {
+function nextSnapshot(latestTick: number, writer: string, text: string): DraftSnapshot {
   const clock = typeof performance === "undefined" ? Date.now() * 1000 : Math.floor((performance.timeOrigin + performance.now()) * 1000);
-  revisionTick = Math.max(Number.isSafeInteger(clock) ? clock : Date.now() * 1000, revisionTick + 1, (previous?.tick ?? 0) + 1);
+  revisionTick = Math.max(Number.isSafeInteger(clock) ? clock : Date.now() * 1000, revisionTick + 1, latestTick + 1);
   return { tick: revisionTick, writer, text };
 }
 
@@ -131,23 +150,60 @@ export function captureDraftSession() {
   const auth = captureAuthEpoch();
   const writer = newWriter();
   const sameSession = () => Boolean(scope) && epoch === scopeEpoch && isCurrentAuthEpoch(auth);
-  const snapshot = (id: string | null | undefined) => sameSession() ? inspect(id) : null;
+  const snapshot = (id: string | null | undefined) => sameSession() ? inspect(id)?.active ?? null : null;
   const clear = (id: string, expected: DraftSnapshot): boolean => {
     const base = key(id);
     if (!sameSession() || !base) return false;
     if (expected.tick === 0 && !expected.text) return true;
     const mark = expected.tick === 0 ? expected : { ...expected, text: "" };
-    return storeRevision(`${base}|clear|${writer}|${expected.tick}|${expected.writer}`, mark);
+    return storeVerified(`${base}|clear|${writer}|${expected.tick}|${expected.writer}`, mark);
+  };
+  const recoveryPrefix = (project: string) => {
+    const base = key("new");
+    return sameSession() && base && validSlot(project) ? `${base}|recovery|${project}|` : "";
+  };
+  const recoveryKey = (project: string, id: string) => {
+    const prefix = recoveryPrefix(project);
+    return prefix && validSlot(id) && id !== "new" ? `${prefix}${id}` : "";
   };
   return {
     isCurrent: sameSession,
     read: (id: string | null | undefined) => snapshot(id)?.text ?? "",
     snapshot,
+    recordRecovery: (project: string, recovery: DraftRecovery) => {
+      const k = recoveryKey(project, recovery.id);
+      return Boolean(k) && storeVerified(k, recovery);
+    },
+    readRecovery: (project: string): DraftRecovery | null => {
+      const prefix = recoveryPrefix(project);
+      if (!prefix) return null;
+      let latest: DraftRecovery | null = null;
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k?.startsWith(prefix)) continue;
+          const raw = localStorage.getItem(k);
+          if (!raw) continue;
+          let value: Partial<DraftRecovery> | null;
+          try { value = JSON.parse(raw); } catch { continue; }
+          if (!value || typeof value.id !== "string" || recoveryKey(project, value.id) !== k ||
+              !value.reason || !recoveryReasons.has(value.reason) || !snapshotValue(value.attempted)) continue;
+          const recovery = value as DraftRecovery;
+          if (!latest || compare(latest.attempted, recovery.attempted) <= 0) latest = recovery;
+        }
+      } catch { /* keep any already verified pointer */ }
+      return latest;
+    },
+    forgetRecovery: (project: string, id: string) => {
+      const k = recoveryKey(project, id);
+      if (!k) return;
+      try { localStorage.removeItem(k); } catch { /* leave the pointer; never remove the drafts */ }
+    },
     write: (id: string | null | undefined, text: string): DraftSnapshot | null => {
       const base = key(id);
       if (!sameSession() || !base) return null;
-      const record = nextSnapshot(inspect(id), writer, text);
-      return storeRevision(`${base}|draft|${writer}`, record) ? record : null;
+      const record = nextSnapshot(inspect(id)?.latestTick ?? 0, writer, text);
+      return storeVerified(`${base}|draft|${writer}`, record) ? record : null;
     },
     removeIfUnchanged: (id: string, expected: DraftSnapshot) => {
       if (!sameDraft(snapshot(id), expected)) return false;
@@ -187,7 +243,7 @@ export function captureDraftSession() {
           if (!expected.text.trim()) return "moved";
           // Keep the copied revision's order. A later independent destination
           // edit still wins, even if its journal became visible after this write.
-          if (!storeRevision(`${base}|draft|${writer}`, expected) || !sameDraft(snapshot(id), expected))
+          if (!storeVerified(`${base}|draft|${writer}`, expected) || !sameDraft(snapshot(id), expected))
             return "destinationUncertain";
           if (!stillOwns() || !sameDraft(snapshot("new"), expected)) return "cleanupUncertain";
           if (!clear("new", expected) || !sameDraft(snapshot("new"), empty) || !sameDraft(snapshot(id), expected))

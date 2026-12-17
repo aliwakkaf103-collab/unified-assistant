@@ -68,6 +68,33 @@ describe("drafts (per-user scoped localStorage)", () => {
     expect(readDraft("c1")).toBe("");
   });
 
+  it("does not resurrect a superseded editor or legacy draft after an acknowledged send", () => {
+    setDraftScope("user-a");
+    store.set("a30_conv_draft_u_user-a_c1", "older legacy version");
+    const older = captureDraftSession(), sending = captureDraftSession();
+    const previous = older.write("c1", "earlier tab's version")!;
+    const sent = sending.write("c1", "confirmed latest")!;
+    expect(sending.removeIfUnchanged("c1", sent)).toBe(true);
+    sending.pruneAcknowledgedCopy("c1", sent);
+    expect(captureDraftSession().read("c1")).toBe("");
+    expect(sending.recoverExact("c1", previous)).toEqual(previous);
+    expect(store.get("a30_conv_draft_u_user-a_c1")).toBe("older legacy version");
+    const fresh = older.write("c1", "a genuinely new edit")!;
+    expect(fresh.tick).toBeGreaterThan(sent.tick);
+    expect(sending.read("c1")).toBe("a genuinely new edit");
+  });
+
+  it("does not reactivate the superseded origin when the latest temporary draft moves", async () => {
+    setDraftScope("user-a");
+    const first = captureDraftSession(), second = captureDraftSession();
+    const previous = first.write("new", "old temporary text")!;
+    const current = second.write("new", "latest temporary text")!;
+    expect(await second.moveNewDraft("c1", current, () => true)).toBe("moved");
+    expect(captureDraftSession().read("new")).toBe("");
+    expect(second.recoverExact("new", previous)).toEqual(previous);
+    expect(second.read("c1")).toBe("latest temporary text");
+  });
+
   it("still reads legacy text and consumes only the named conversation", () => {
     setDraftScope("user-a");
     store.set("a30_conv_draft_u_user-a_c1", "legacy one");
@@ -182,6 +209,25 @@ describe("drafts (per-user scoped localStorage)", () => {
       expect(editor.read("c1")).toBe("newer durable edit");
       expect([...store.values()].some((raw) => raw.includes("newer durable edit"))).toBe(true);
     } finally { replace.mockRestore(); }
+  });
+
+  it("keeps recovery pointers scoped by project and account, without deleting draft copies", () => {
+    setDraftScope("user-a");
+    const editor = captureDraftSession();
+    const attempted = editor.write("new", "safe saved text")!;
+    expect(editor.recordRecovery("p1", { id: "c1", reason: "pending", attempted })).toBe(true);
+    expect(editor.readRecovery("p2")).toBeNull();
+    expect(captureDraftSession().readRecovery("p1")).toEqual({ id: "c1", reason: "pending", attempted });
+    expect(editor.recordRecovery("p1", { id: "c1", reason: "cleanupUncertain", attempted })).toBe(true);
+    editor.forgetRecovery("p2", "c1");
+    expect(editor.readRecovery("p1")?.reason).toBe("cleanupUncertain");
+    editor.forgetRecovery("p1", "c1");
+    expect(editor.readRecovery("p1")).toBeNull();
+    expect(editor.read("new")).toBe("safe saved text");
+    expect(editor.recordRecovery("p1", { id: "c1", reason: "pending", attempted })).toBe(true);
+    setDraftScope("user-b");
+    expect(editor.readRecovery("p1")).toBeNull();
+    expect(captureDraftSession().readRecovery("p1")).toBeNull();
   });
 
   it("will not read, write or hide through a delayed callback from an old login", () => {
