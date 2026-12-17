@@ -692,6 +692,7 @@ else:
 
 @pytest.mark.parametrize('case', [
     'ready', 'extra_update', 'table_select', 'missing_archive_select', 'extra_sensitive_select',
+    'public_extra_select', 'public_extra_update',
     'stale_revision', 'inherited_app_role', 'missing_force_rls', 'unsafe_tenant_policy', 'missing_synthetic_row',
 ])
 def test_rehearsal_reads_only_with_the_exact_unprivileged_pg_role(pg, monkeypatch, case):
@@ -719,6 +720,10 @@ def test_rehearsal_reads_only_with_the_exact_unprivileged_pg_role(pg, monkeypatc
                     sql.Identifier(column), sql.Identifier(role)))
             if case == 'extra_update':
                 owner.execute(sql.SQL('GRANT UPDATE (version_num) ON alembic_version TO {}').format(sql.Identifier(role)))
+            if case == 'public_extra_select':
+                owner.execute('GRANT SELECT (body_digest) ON telegram_pilot_receipts TO PUBLIC')
+            if case == 'public_extra_update':
+                owner.execute('GRANT UPDATE (version_num) ON alembic_version TO PUBLIC')
             if case == 'stale_revision':
                 owner.execute("UPDATE alembic_version SET version_num = '0056_telegram_pilot_receipts'")
             if case == 'inherited_app_role':
@@ -736,6 +741,7 @@ def test_rehearsal_reads_only_with_the_exact_unprivileged_pg_role(pg, monkeypatc
                     expected = {
                         'extra_update': 'unexpected privileges', 'table_select': 'unexpected privileges',
                         'missing_archive_select': 'expected readable columns', 'extra_sensitive_select': 'expected readable columns',
+                        'public_extra_select': 'expected readable columns', 'public_extra_update': 'unexpected privileges',
                         'stale_revision': 'schema version', 'inherited_app_role': 'exact role membership',
                         'missing_force_rls': 'Forced rehearsal RLS', 'unsafe_tenant_policy': 'tenant visibility',
                         'missing_synthetic_row': 'tenant visibility',
