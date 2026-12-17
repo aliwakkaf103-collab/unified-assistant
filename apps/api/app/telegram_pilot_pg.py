@@ -7,6 +7,7 @@ import json
 import os
 import re
 
+from app.config import require_rex_receipt_mode
 from app.db import db_session
 from app.deps import ApiError
 from app.observability import log_event
@@ -17,6 +18,20 @@ _ROTATE_BATCH = 128
 
 def _unavailable() -> ApiError:
     return ApiError(503, "SERVICE_UNAVAILABLE", "Pilot update store is unavailable")
+
+
+def _paused() -> ApiError:
+    return ApiError(503, "SERVICE_UNAVAILABLE", "Pilot Telegram intake is paused")
+
+
+def _capacity_event(**fields: str | int) -> None:
+    """Diagnostics must never be able to fail or undo a receipt decision."""
+    try:
+        log_event("telegram.pilot_receipt_capacity", **fields)
+    except Exception:
+        # The log path can fail after commit. Returning 503 for a committed
+        # insertion would misreport admission and delay the legitimate turn.
+        pass
 
 
 def _config() -> tuple[int, str, str, bytes]:
@@ -62,11 +77,16 @@ def transition(update, slug: str, operation: str) -> str:
         return "invalid"
     _, _, bot, secret = _config()
     try:
+        mode = require_rex_receipt_mode()
+    except RuntimeError:
+        raise _unavailable() from None
+    try:
         body = json.dumps(update, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
     except (TypeError, ValueError, RecursionError):
         return "invalid"
     key = hmac.new(secret, f"key:{slug}:{bot}:{update['update_id']}".encode(), hashlib.sha256).hexdigest()
     digest = hmac.new(secret, b"body:" + body, hashlib.sha256).hexdigest()
+    signals: list[dict[str, str | int]] = []
     try:
         with db_session(postgres_read_committed=True) as conn:
             _prepare(conn)
@@ -81,6 +101,17 @@ def transition(update, slug: str, operation: str) -> str:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", ("wave78-tg:" + tenant_id,))
             row = conn.execute("SELECT body_digest, phase FROM telegram_pilot_receipts WHERE tenant_id = ? AND receipt_key = ?",
                                (tenant_id, key)).fetchone()
+            if mode == "safe_stop":
+                # This rollback posture never admits, advances, or archives rows.
+                # Previously completed deliveries can still be acknowledged,
+                # including cold receipts; unresolved work stays unresolved.
+                if row is None:
+                    raise _paused()
+                if not hmac.compare_digest(row["body_digest"], digest):
+                    return "conflict"
+                if row["phase"] != "complete":
+                    raise _paused()
+                return "complete"
             if row is None:
                 if operation != "receive":
                     return "missing"
@@ -92,12 +123,12 @@ def transition(update, slug: str, operation: str) -> str:
                     rotated = _rotate_completed(conn, tenant_id)
                     active -= rotated
                     if active >= _CAP:
-                        log_event("telegram.pilot_receipt_capacity", state="full", remaining=0)
+                        signals.append({"state": "full", "remaining": 0})
                         raise _unavailable()
                 else:
                     rotated = 0
                 if active == _CAP * 9 // 10:
-                    log_event("telegram.pilot_receipt_capacity", state="near_limit", remaining=_CAP - active - 1)
+                    signals.append({"state": "near_limit", "remaining": _CAP - active - 1})
                 conn.execute("INSERT INTO telegram_pilot_receipts (tenant_id, receipt_key, body_digest, phase) VALUES (?, ?, ?, 'pending')",
                              (tenant_id, key, digest))
                 # Exit the transaction before reporting rotation; its update
@@ -106,9 +137,15 @@ def transition(update, slug: str, operation: str) -> str:
             else:
                 return _advance_existing(conn, row, digest, tenant_id, key, operation)
         if rotated:
-            log_event("telegram.pilot_receipt_capacity", state="rotated", archived=rotated, remaining=_CAP - active - 1)
+            signals.append({"state": "rotated", "archived": rotated, "remaining": _CAP - active - 1})
+        for signal in signals:
+            _capacity_event(**signal)
         return outcome
     except ApiError:
+        # Log a full ledger after its failed transaction has released the lock.
+        for signal in signals:
+            if signal["state"] == "full":
+                _capacity_event(**signal)
         raise
     except Exception:
         # Errors include an ambiguous COMMIT result. Never attempt the handler after one.

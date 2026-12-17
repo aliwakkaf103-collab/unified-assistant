@@ -59,10 +59,12 @@ def pg(monkeypatch):
                     'APP_ENV':'test','DB_POOL_ENABLED':'false','POSTGRES_ENFORCE_APP_ROLE':'true',
                     'A30_PILOT_TELEGRAM_OWNER_ID':'101','A30_PILOT_TELEGRAM_TENANT_SLUG':'retention-fixture',
                     'TELEGRAM_BOT_TOKEN':'102:inert-fixture','A30_PILOT_RECEIPT_KEY':'a'*64,
-                    'A30_PILOT_RECEIPT_STORE':'postgres'}.items():
+                    'A30_PILOT_RECEIPT_STORE':'postgres','A30_PILOT_RECEIPT_MODE':'active'}.items():
             monkeypatch.setenv(k,v)
         yield str(tenant),str(other),owner_url
     finally:
+        from app.db import close_pools
+        close_pools()
         ctl.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(db)))
         ctl.close()
 
@@ -129,7 +131,7 @@ assert transition(update,'retention-fixture','receive') == 'complete'
 print('cold receipt survived a fresh process')
 """
     names = ('PATH','HOME','DATABASE_URL','APP_ENV','DB_POOL_ENABLED','POSTGRES_ENFORCE_APP_ROLE',
-             'A30_PILOT_TELEGRAM_OWNER_ID','A30_PILOT_TELEGRAM_TENANT_SLUG','TELEGRAM_BOT_TOKEN','A30_PILOT_RECEIPT_KEY')
+             'A30_PILOT_TELEGRAM_OWNER_ID','A30_PILOT_TELEGRAM_TENANT_SLUG','TELEGRAM_BOT_TOKEN','A30_PILOT_RECEIPT_KEY','A30_PILOT_RECEIPT_MODE')
     clean = {key:os.environ[key] for key in names if key in os.environ}
     local_guard = os.environ.get('PYTHONPATH','')
     clean['PYTHONPATH'] = os.pathsep.join((*[str(root / p) for p in packages], local_guard))
@@ -200,11 +202,15 @@ def test_runtime_only_mutates_receipt_state_for_own_tenant(pg):
     assert counts(other) == dict(active=2,archive=0,admitted=0,pending=1)
 
 
-def test_different_key_writers_race_on_last_slot_at_nondefault_isolation(pg,monkeypatch):
+@pytest.mark.parametrize("pooled", [False, True])
+def test_different_key_writers_race_on_last_slot_at_nondefault_isolation(pg,monkeypatch,pooled):
     tenant, _, _ = pg
     monkeypatch.setattr(ledger,'_CAP',3)
     monkeypatch.setenv('PGOPTIONS','-c default_transaction_isolation=repeatable\\ read')
+    monkeypatch.setenv('DB_POOL_ENABLED','true' if pooled else 'false')
+    monkeypatch.setenv('DB_POOL_MAX_SIZE','2')
     with db_session(tenant_id=tenant) as c:
+        assert (c._pool is not None) == pooled
         assert c.execute('SHOW transaction_isolation').fetchone()['transaction_isolation'] == 'repeatable read'
     with db_session(tenant_id=tenant,postgres_read_committed=True) as c:
         assert c.execute('SHOW transaction_isolation').fetchone()['transaction_isolation'] == 'read committed'
@@ -285,3 +291,119 @@ def test_real_alembic_version_stamp_and_migration_lock(fresh):
     finally:
         ctl.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(name)))
         ctl.close()
+
+
+def test_archive_aware_safe_stop_preserves_receipts_across_mode_changes(pg, monkeypatch):
+    tenant, _, _ = pg
+    monkeypatch.setattr(ledger,'_CAP',3)
+    finish(1)
+    assert step(2,'receive') == 'pending'
+    assert step(3,'receive') == 'pending' and step(3,'start') == 'admitted'
+    assert step(4,'receive') == 'pending'  # rotates completed event 1
+    def snapshots():
+        with db_session(tenant_id=tenant) as c:
+            return c.execute('SELECT receipt_key, body_digest, phase, changed_at, archived_at FROM telegram_pilot_receipts ORDER BY receipt_key').fetchall()
+    before = counts(tenant)
+    original = snapshots()
+    assert before == dict(active=3,archive=1,admitted=1,pending=2)
+    monkeypatch.setenv('A30_PILOT_RECEIPT_MODE','safe_stop')
+    monkeypatch.setattr(telegram,'process_update',lambda *_: pytest.fail('safe-stop dispatched an update'))
+    telegram._handle_pilot_update(event(1),'retention-fixture',None)
+    with pytest.raises(ApiError) as error:
+        telegram._handle_pilot_update(event(1,'different synthetic text'),'retention-fixture',None)
+    assert error.value.status_code == 409
+    for n in (2,3,4,5):
+        with pytest.raises(ApiError) as error:
+            telegram._handle_pilot_update(event(n),'retention-fixture',None)
+        assert error.value.status_code == 503
+    for n,op in ((2,'start'),(3,'finish')):
+        with pytest.raises(ApiError) as error:
+            step(n,op)
+        assert error.value.status_code == 503
+    assert counts(tenant) == before
+    for invalid in ('unknown_fixture_mode', None):
+        if invalid is None:
+            monkeypatch.delenv('A30_PILOT_RECEIPT_MODE')
+        else:
+            monkeypatch.setenv('A30_PILOT_RECEIPT_MODE',invalid)
+        with pytest.raises(ApiError) as error:
+            step(1,'receive')
+        assert error.value.status_code == 503
+    assert counts(tenant) == before
+    monkeypatch.setenv('A30_PILOT_RECEIPT_MODE','active')
+    assert step(1,'receive') == 'complete'
+    assert step(2,'receive') == 'pending'
+    assert step(3,'start') == 'in_doubt'
+    assert counts(tenant) == before
+    assert snapshots() == original
+
+
+def test_telemetry_failure_cannot_change_admission_or_rollback(pg, monkeypatch):
+    tenant,_,_ = pg
+    monkeypatch.setattr(ledger,'_CAP',10)  # near-limit at nine; then full path rotates
+    bulk(tenant,9,'complete')
+    signals = []
+    def unavailable(event, **fields):
+        assert event == 'telegram.pilot_receipt_capacity'
+        with db_session(tenant_id=tenant) as observer:
+            got_lock=observer.execute('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0)) AS granted',('wave78-tg:'+tenant,)).fetchone()['granted']
+        signals.append((fields['state'], got_lock))
+        raise OSError('inert telemetry sink failure')
+    monkeypatch.setattr(ledger,'log_event',unavailable)
+    assert step(1,'receive') == 'pending'
+    assert counts(tenant)['active'] == 10
+    assert step(2,'receive') == 'pending'
+    assert counts(tenant) == dict(active=2,archive=9,admitted=0,pending=2)
+    monkeypatch.setattr(ledger,'_CAP',2)
+    with pytest.raises(ApiError) as error:
+        step(3,'receive')
+    assert error.value.status_code == 503
+    assert signals == [('near_limit',True),('rotated',True),('full',True)]
+
+
+def test_full_guarded_app_honors_pause_and_authentication(pg, monkeypatch):
+    tenant,_,_ = pg
+    finish(1)
+    monkeypatch.setattr(ledger,'_CAP',1)
+    assert step(2,'receive') == 'pending'  # completed event 1 is now a cold row
+    packages = ('apps/api','apps/worker','packages/domain','packages/contracts','packages/policies',
+                'packages/providers','packages/persona','packages/helpers','packages/jobs','packages/voice')
+    root = Path(__file__).resolve().parents[2]
+    program = """
+from fastapi.testclient import TestClient
+from pilot_ingress import create_app
+from app import telegram_channel as tg
+assert not tg._seen_updates
+seen = []
+
+def refuse(*args, **kwargs):
+    seen.append(True)
+    raise AssertionError('No dispatch through the guarded safe-stop app')
+
+tg.process_update = refuse
+client = TestClient(create_app())
+path = '/api/v1/channels/telegram/webhook/retention-fixture'
+headers = {tg.SECRET_HEADER:'fixture-only-guarded-webhook-token-99999'}
+
+def update(n, text='synthetic text'):
+    return {'update_id':n,'message':{'text':text,'from':{'id':101,'is_bot':False},'chat':{'id':101,'type':'private'}}}
+
+assert client.post(path,json=update(1)).status_code == 401
+assert client.post(path,json=update(1),headers=headers).status_code == 200
+assert client.post(path,json=update(1,'different synthetic text'),headers=headers).status_code == 409
+assert client.post(path,json=update(2),headers=headers).status_code == 503
+assert client.post(path,json=update(3),headers=headers).status_code == 503
+assert client.post('/api/v1/devices/enroll',json={}).status_code == 403
+assert not seen
+print('guarded full app receipts safe-stop verified')
+"""
+    names = ('PATH','HOME','DATABASE_URL','APP_ENV','DB_POOL_ENABLED','POSTGRES_ENFORCE_APP_ROLE',
+             'A30_PILOT_TELEGRAM_OWNER_ID','A30_PILOT_TELEGRAM_TENANT_SLUG','TELEGRAM_BOT_TOKEN','A30_PILOT_RECEIPT_KEY','A30_PILOT_RECEIPT_MODE')
+    env = {key:os.environ[key] for key in names if key in os.environ}
+    env['PYTHONPATH'] = os.pathsep.join((*[str(root / p) for p in packages], str(root), os.environ.get('PYTHONPATH','')))
+    env.update(A30_PILOT_RECEIPT_MODE='safe_stop',MODEL_PROVIDER='mock',
+               TELEGRAM_WEBHOOK_SECRET='fixture-only-guarded-webhook-token-99999')
+    run = subprocess.run([sys.executable,'-c',program],cwd=root,env=env,capture_output=True,text=True,timeout=18)
+    assert run.returncode == 0, run.stderr[-4400:]
+    assert run.stdout.strip() == 'guarded full app receipts safe-stop verified'
+    assert counts(tenant) == dict(active=1,archive=1,admitted=0,pending=1)

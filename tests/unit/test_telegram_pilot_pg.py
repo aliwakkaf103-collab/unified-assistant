@@ -11,7 +11,7 @@ def cfg(monkeypatch):
     for key, value in {
         "A30_PILOT_TELEGRAM_OWNER_ID": "101", "A30_PILOT_TELEGRAM_TENANT_SLUG": "isolated-pilot",
         "A30_PILOT_RECEIPT_KEY": "a" * 64, "TELEGRAM_BOT_TOKEN": "102:test-fixture",
-        "A30_PILOT_RECEIPT_STORE": "postgres",
+        "A30_PILOT_RECEIPT_STORE": "postgres", "A30_PILOT_RECEIPT_MODE": "active",
     }.items():
         monkeypatch.setenv(key, value)
     return {"update_id": 1, "message": {"chat": {"id": 101, "type": "private"},

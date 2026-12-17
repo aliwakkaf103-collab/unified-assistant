@@ -109,6 +109,9 @@ _PILOT_FLAGS = {
 def create_app():
     from pilot_web_scope import PilotWebScope
 
+    from app.config import require_rex_receipt_mode
+
+    require_rex_receipt_mode()
     os.environ.update(_PILOT_FLAGS)
     from app.main import app
 

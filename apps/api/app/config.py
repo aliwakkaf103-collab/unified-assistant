@@ -19,6 +19,14 @@ def text_only_pilot() -> bool:
     return os.getenv("A30_TEXT_ONLY_PILOT", "").strip().lower() not in {"", "false", "0", "no", "off"}
 
 
+def require_rex_receipt_mode() -> str:
+    """An isolated Rex target must declare its receipt posture explicitly."""
+    mode = os.getenv("A30_PILOT_RECEIPT_MODE", "").strip().lower()
+    if mode not in {"active", "safe_stop"}:
+        raise RuntimeError("Set A30_PILOT_RECEIPT_MODE explicitly to active or safe_stop on every Rex target")
+    return mode
+
+
 @dataclass(frozen=True)
 class Settings:
     app_env: str = os.getenv("APP_ENV", "production")

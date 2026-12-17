@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 @pytest.mark.parametrize('target', ['container', 'vercel'])
 def test_shared_target_route_matrix(monkeypatch, target):
     app = FastAPI()
+    monkeypatch.setenv("A30_PILOT_RECEIPT_MODE", "safe_stop" if target == "container" else "active")
     register_session_state(app)
     monkeypatch.setenv('A30_REX_PRIVATE_CHAT_ONLY', '0')
     monkeypatch.setenv('A30_PILOT_DURABLE_TELEGRAM', 'false')
@@ -134,6 +135,7 @@ def test_general_question_cannot_reach_brief_or_network(monkeypatch):
 def test_receipt_capacity_stays_fail_closed_and_logs_only_counts(monkeypatch):
     from contextlib import contextmanager
     from app.deps import ApiError
+    monkeypatch.setenv('A30_PILOT_RECEIPT_MODE','active')
     monkeypatch.setattr(ledger,'owner_allows',lambda *_: True)
     monkeypatch.setattr(ledger,'_config',lambda: (7,'fixture','8',bytes(32)))
     log_event = Mock()
@@ -151,3 +153,19 @@ def test_receipt_capacity_stays_fail_closed_and_logs_only_counts(monkeypatch):
     assert not any('INSERT INTO' in c.args[0] or 'DELETE FROM' in c.args[0] for c in conn.execute.call_args_list)
     assert any("phase = 'complete'" in c.args[0] for c in conn.execute.call_args_list)
     log_event.assert_called_once_with('telegram.pilot_receipt_capacity',state='full',remaining=0)
+
+
+@pytest.mark.parametrize('target', ['container', 'vercel'])
+@pytest.mark.parametrize('mode', [None, 'invalid-fixture'])
+def test_pilot_entrypoint_requires_explicit_mode_before_app_import(monkeypatch, target, mode):
+    if mode is None:
+        monkeypatch.delenv('A30_PILOT_RECEIPT_MODE', raising=False)
+    else:
+        monkeypatch.setenv('A30_PILOT_RECEIPT_MODE', mode)
+    monkeypatch.setitem(sys.modules,'app.main',None)
+    with pytest.raises(RuntimeError, match='explicitly to active or safe_stop'):
+        if target == 'container':
+            create_app()
+        else:
+            monkeypatch.delitem(sys.modules,'pilot_vercel',raising=False)
+            importlib.import_module('pilot_vercel')
