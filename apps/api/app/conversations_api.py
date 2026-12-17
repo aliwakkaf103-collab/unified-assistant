@@ -23,7 +23,7 @@ from app.chat_api import _CHAT_IMAGE_MAX_PER_MESSAGE
 from app.conv_search import EXPAND_PROMPT, parse_expansion, search_conversations
 from app.db import db_session
 from app.untrusted import wrap_untrusted
-from app import gmail_draft_chat, public_browser_fixture, verified_source_reply
+from app import gmail_draft_chat, public_browser_fixture, rex_pilot_limits, verified_source_reply
 from app.deps import ApiError, TenantContext, require_chat_user_scope, require_perm
 from app.envelope import ok_response
 from app.helpers import (
@@ -588,7 +588,7 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
         try:
             from app.unified_reminders import try_answer as _rem_try
 
-            rem = _rem_try(conn, tenant_id, conversation_id, user_id, latest_user_message)
+            rem = None if rex_pilot_limits.private_chat_only() else _rem_try(conn, tenant_id, conversation_id, user_id, latest_user_message)
         except Exception:
             rem = None  # reminders must never break chat
         if rem:
@@ -1020,7 +1020,8 @@ def _shared_post_message(request, conversation_id, body, ctx, *, draft_direct=Tr
         seq = int(seq_row["max_seq"]) + 1
         msg_id = str(uuid4())
         now = utc_now()
-        draft_preview = gmail_draft_chat.prepare_chat_preview(
+        pilot_notice = rex_pilot_limits.reply_for_unavailable_action(body.content)
+        draft_preview = None if pilot_notice else gmail_draft_chat.prepare_chat_preview(
             conn, request, ctx, conversation_id, msg_id, body.content,
             direct_owner_text=draft_direct, linked_chat=draft_link, has_attachments=bool(body.attachments),
         )
@@ -1037,10 +1038,13 @@ def _shared_post_message(request, conversation_id, body, ctx, *, draft_direct=Tr
         # message so the client's reload after send shows it immediately.
         reply_failed = False
         try:
-            browser_reply = None if draft_preview else public_browser_fixture.reply(
+            browser_reply = None if draft_preview or pilot_notice else public_browser_fixture.reply(
                 request,ctx,conn,conversation_id,body.content,direct=draft_direct,linked_chat=draft_link,
                 has_attachments=bool(body.attachments))
-            if draft_preview:
+            if pilot_notice:
+                reply_text, grounding_sources = pilot_notice.text, []
+                log_event("chat.pilot_capability_unavailable", capability=pilot_notice.kind)
+            elif draft_preview:
                 reply_text, grounding_sources = draft_preview.reply, []
             elif browser_reply is not None:
                 reply_text, grounding_sources = browser_reply
@@ -1083,7 +1087,7 @@ def _shared_post_message(request, conversation_id, body, ctx, *, draft_direct=Tr
             if draft_preview and draft_preview.review_id:
                 reply_payload["local_draft_preview"] = {"id": draft_preview.review_id, "route": draft_preview.route, "saved": False,
                                                         "action_enabled": draft_preview.action_enabled}
-            if not draft_preview and not reply_failed and not any(s.get("kind") in {verified_source_reply.KIND, verified_source_reply.STATUS_KIND, public_browser_fixture.KIND, public_browser_fixture.LIVE_KIND} for s in grounding_sources):
+            if not pilot_notice and not draft_preview and not reply_failed and not any(s.get("kind") in {verified_source_reply.KIND, verified_source_reply.STATUS_KIND, public_browser_fixture.KIND, public_browser_fixture.LIVE_KIND} for s in grounding_sources):
                 # Autotitle and memory extraction call the model again; skip both
                 # when the model just failed so the send itself cannot 500.
                 new_title = maybe_autotitle(conn, ctx.tenant_id, conversation_id, _generate_title_text)

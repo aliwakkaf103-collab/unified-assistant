@@ -41,6 +41,11 @@ def _rx_search(rx, text: str):
     return None
 
 
+def is_reminder_request(text: str) -> bool:
+    """Same reminder intent test used by the reminder router."""
+    return bool(_rx_search(TRIGGER, text))
+
+
 CLARIFY_TASK = "ذكّرك بشو؟ احكيلي شو بدك ياني فكّرك فيه وبحطه فورا."
 # Time-only words: a message that is trigger + these and nothing else is a BARE reminder request.
 _TIME_ONLY = re.compile(
@@ -314,7 +319,7 @@ class Reminders:
         self.store, self.router, self.clock = store, router, clock
 
     def looks_like_reminder(self, text: str) -> bool:
-        return bool(_rx_search(TRIGGER, text))
+        return is_reminder_request(text)
 
     async def try_handle(self, chat_id: int, text: str) -> str | None:
         """Returns the confirmation text if this message was a reminder, else None."""

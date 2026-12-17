@@ -8,6 +8,7 @@ import { SkipLink } from "../components/SkipLink";
 import { LangToggleLabel } from "../components/LangToggleLabel";
 import { useI18n } from "../i18n/I18nContext";
 import { isGoogleAuthorizationUrl } from "./safeNav";
+import { subscribeRexPasswordSetup, takeRexPasswordSetupToken } from "./rexPasswordSetupHandoff";
 
 const rexPrivatePilot = import.meta.env.VITE_REX_PRIVATE_PILOT === "1";
 
@@ -32,7 +33,7 @@ export function isAndroidAppWebView(): boolean {
 
 export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuthenticated: () => void; sessionExpired?: boolean }) {
   const { t, lang, setLang } = useI18n();
-  const [resetToken, setResetToken] = useState(readResetToken);
+  const [resetToken, setResetToken] = useState(rexPrivatePilot ? "" : readResetToken);
   const [mode, setMode] = useState<AuthMode>(resetToken ? "reset" : !rexPrivatePilot && /^\/(register|signup)\/?$/.test(window.location.pathname) ? "register" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -56,6 +57,25 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [expiredDismissed, setExpiredDismissed] = useState(false);
+
+  useEffect(() => {
+    if (!rexPrivatePilot) return;
+    function openSetup() {
+      const token = takeRexPasswordSetupToken();
+      if (!token) return;
+      setPassword("");
+      setResetPassword("");
+      setConfirmResetPassword("");
+      setError(null);
+      setSuccess(null);
+      setExpiredDismissed(true);
+      setResetToken(token);
+      setMode("reset");
+    }
+    const unsubscribe = subscribeRexPasswordSetup(openSetup);
+    openSetup();
+    return unsubscribe;
+  }, []);
 
   // Body flag for the stylesheet (replaces body:has(.login-card), unsupported before Chrome 105).
   useEffect(() => {

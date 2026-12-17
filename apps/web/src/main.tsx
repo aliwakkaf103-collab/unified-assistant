@@ -9,6 +9,7 @@ import { registerServiceWorker } from "./pwa/registerServiceWorker";
 import { installGlobalErrorReporting } from "./errorReporting";
 import { loadDictionary, savedLang } from "./i18n/dictionaries";
 import { installFlexGapFallback } from "./compat/flexGap";
+import { installRexPasswordSetupHandoff } from "./screens/rexPasswordSetupHandoff";
 
 function captureResetTokenBeforeAnalytics(): void {
   const fragment = window.location.hash;
@@ -40,7 +41,8 @@ void loadDictionary(savedLang()).catch(() => undefined);
 // margin-based fallback before first paint so layout spacing survives there.
 // No-op on modern browsers (feature-detected).
 installFlexGapFallback();
-captureResetTokenBeforeAnalytics();
+if (import.meta.env.VITE_REX_PRIVATE_PILOT === "1") installRexPasswordSetupHandoff(window);
+else captureResetTokenBeforeAnalytics();
 captureGoogleHandoffBeforeAnalytics();
 registerServiceWorker();
 installGlobalErrorReporting();
