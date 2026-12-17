@@ -276,6 +276,84 @@ async def test_pilot_stays_closed_until_lifespan_ack_and_closes_on_shutdown(monk
     assert lifecycle == ['receipt-schema', 'startup-local', 'shutdown-local']
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('exit_kind', ['receive_error', 'cancel'])
+async def test_pilot_is_closed_during_abnormal_lifespan_teardown(monkeypatch, exit_kind):
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    import httpx
+
+    app = FastAPI()
+    calls = []
+    teardown = []
+    waiting = asyncio.Event()
+    fail_receive = asyncio.Event()
+    sent = []
+    monkeypatch.setenv('A30_PILOT_RECEIPT_MODE', 'safe_stop')
+    monkeypatch.setitem(sys.modules, 'app.main', SimpleNamespace(app=app))
+    monkeypatch.setattr(ledger, 'require_receipt_schema', lambda: None)
+
+    @asynccontextmanager
+    async def fixture_life(instance):
+        try:
+            yield
+        finally:
+            # Sample at teardown entry, before the outer lifespan call unwinds.
+            latch_at_entry = instance.state.rex_startup_ready
+            response = await client.get('/api/v1/readyz')
+            teardown.append((latch_at_entry, response))
+
+    app.router.lifespan_context = fixture_life
+
+    @app.get('/api/v1/readyz')
+    async def ready():
+        calls.append('http')
+        return {'ready': True}
+
+    application = create_app()
+
+    async def receive():
+        if not sent:
+            return {'type': 'lifespan.startup'}
+        waiting.set()
+        await fail_receive.wait()
+        raise RuntimeError('synthetic lifespan receive failure')
+
+    async def send(message):
+        sent.append(message['type'])
+
+    scope = {'type': 'lifespan', 'asgi': {'version': '3.0'}, 'state': {}}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url='http://fixture.invalid') as client:
+        lifespan = asyncio.create_task(application(scope, receive, send))
+        try:
+            await asyncio.wait_for(waiting.wait(), timeout=5)
+            assert sent == ['lifespan.startup.complete']
+            assert app.state.rex_startup_ready is True
+            assert (await client.get('/api/v1/readyz')).status_code == 200
+
+            if exit_kind == 'cancel':
+                lifespan.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(lifespan, timeout=5)
+            else:
+                fail_receive.set()
+                with pytest.raises(RuntimeError, match='synthetic lifespan receive failure'):
+                    await asyncio.wait_for(lifespan, timeout=5)
+        finally:
+            if not lifespan.done():
+                lifespan.cancel()
+            await asyncio.gather(lifespan, return_exceptions=True)
+
+        assert len(teardown) == 1
+        latch_at_entry, response = teardown[0]
+        assert response.status_code == 503
+        assert response.headers['cache-control'] == 'no-store'
+        assert latch_at_entry is False
+        assert app.state.rex_startup_ready is False
+        assert calls == ['http']
+
+
 def test_direct_shared_app_keeps_general_api_lifespan(tmp_path, pytestconfig):
     """A fresh app.main:app launch is the general API, not a Rex entrypoint."""
     env = {

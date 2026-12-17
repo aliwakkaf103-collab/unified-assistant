@@ -173,7 +173,12 @@ def create_app():
         async def pilot_lifespan(instance):
             require_receipt_schema()
             async with app_lifespan(instance) as state:
-                yield state
+                try:
+                    yield state
+                finally:
+                    # Close before the shared app tears down its worker and DB pools,
+                    # even if the server never sends a normal shutdown event.
+                    instance.state.rex_startup_ready = False
 
         app.router.lifespan_context = pilot_lifespan
         app.add_middleware(PilotWebScope)
