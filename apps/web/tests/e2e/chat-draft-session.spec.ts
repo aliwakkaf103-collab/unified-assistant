@@ -850,6 +850,19 @@ for (const haveLocks of [true, false]) {
       ? route.fulfill({ status: 401, json: { error: { code: "UNAUTHENTICATED" } } }) : route.fallback());
     await page.addInitScript((enableLocks) => {
       if (!enableLocks) Object.defineProperty(navigator, "locks", { value: undefined });
+      else if (navigator.locks) {
+        const request = navigator.locks.request;
+        Object.defineProperty(navigator.locks, "request", { value: function (...args: unknown[]) {
+          const callback = args[args.length - 1];
+          if (typeof args[0] === "string" && args[0].startsWith("a30-draft-move:") && typeof callback === "function") {
+            args[args.length - 1] = (lock: Lock | null) => {
+              if (lock) sessionStorage.setItem("fixture-draft-move-locks", String(Number(sessionStorage.getItem("fixture-draft-move-locks")) + 1));
+              return callback(lock);
+            };
+          }
+          return Reflect.apply(request, this, args);
+        } });
+      }
       const save = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
         if (/^a30_conv_draft_u_u1_queue-target-[12]\|draft\|/.test(key)) throw new Error("Fixture target write failure");
@@ -879,6 +892,7 @@ for (const haveLocks of [true, false]) {
     await a.composer.fill("Second independent attempt");
     await a.send();
     await expect.poll(async () => (await savedAttempts()).length).toBe(2);
+    await expect.poll(() => page.evaluate(() => Number(sessionStorage.getItem("fixture-draft-move-locks")))).toBe(haveLocks ? 2 : 0);
     const before = await savedAttempts();
     expect(before.map((raw) => { const r = JSON.parse(raw); return [r.id, r.reason, r.attempted.text]; })).toEqual([
       ["queue-target-1", "pending", "First independent attempt"], ["queue-target-2", "pending", "Second independent attempt"],
@@ -989,10 +1003,12 @@ for (const interruption of ["local edit", "other tab edit", "attachment"] as con
   });
 }
 
-test("an unreadable recovery record is not mistaken for an empty recovery list", async ({ page }) => {
+async function checkUnreadableRecoveryScan(page: Parameters<typeof openSyntheticChats>[0], mixed: boolean) {
   const a = await openSyntheticChats(page);
   let posted = 0;
-  await page.addInitScript(() => {
+  const unreadable = "a30_conv_draft_u_u1_new|recovery|p1|existing-unreadable";
+  const readable = "a30_conv_draft_u_u1_new|recovery|p1|readable-fixture";
+  await page.addInitScript((faultedKey) => {
     const save = Storage.prototype.setItem;
     const read = Storage.prototype.getItem;
     Storage.prototype.setItem = function (key, value) {
@@ -1000,15 +1016,13 @@ test("an unreadable recovery record is not mistaken for an empty recovery list",
       save.call(this, key, value);
     };
     Storage.prototype.getItem = function (key) {
-      if (key === "a30_conv_draft_u_u1_new|recovery|p1|existing-unreadable" && sessionStorage.getItem("block-record")) {
-        throw new Error("Fixture recovery read failed");
-      }
+      if (key === faultedKey && sessionStorage.getItem("block-record")) throw new Error("Fixture recovery read failed");
       return read.call(this, key);
     };
-  });
+  }, unreadable);
   await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
     ? route.fulfill({ status: 201, json: { data: { id: "existing-unreadable" } } }) : route.fallback());
-  await page.route("**/api/v1/conversations/existing-unreadable/messages", (route) => {
+  await page.route("**/api/v1/conversations/*/messages*", (route) => {
     if (route.request().method() === "POST") posted++;
     return route.fallback();
   });
@@ -1016,26 +1030,56 @@ test("an unreadable recovery record is not mistaken for an empty recovery list",
   await a.composer.fill("Existing readable draft before the scan failed");
   await a.send();
   const noSend = page.getByText("An empty chat was created, but no message was sent.", { exact: true });
+  const unknown = page.getByText("A new chat was created, but we could not verify whether the message was sent.", { exact: true });
   await expect(noSend).toBeVisible();
-  const record = () => page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_new|recovery|p1|existing-unreadable"));
-  const before = await record();
-  expect(JSON.parse(before!).reason).toBe("destinationUncertain");
+  if (mixed) await page.evaluate(([unreadableKey, readableKey]) => {
+    const raw = localStorage.getItem(unreadableKey);
+    if (!raw) throw new Error("Missing original fixture record");
+    const { attempted } = JSON.parse(raw);
+    localStorage.setItem(readableKey, JSON.stringify({ id: "readable-fixture", reason: "pending", attempted }));
+  }, [unreadable, readable]);
+  // Named-property access captures stored bytes independently of the injected getItem failure.
+  const stored = () => page.evaluate((keys) => keys.map((key) => localStorage[key] ?? null), [unreadable, readable]);
+  const before = await stored();
+  expect(JSON.parse(before[0]!).reason).toBe("destinationUncertain");
+  if (mixed) expect(JSON.parse(before[1]!).reason).toBe("pending");
+  else expect(before[1]).toBeNull();
   await page.evaluate(() => sessionStorage.setItem("block-record", "1"));
   await page.reload();
   const warning = page.getByText("We couldn't check all saved chat attempts. If a previous send was interrupted, check the chat before trying again.", { exact: true });
   await expect(warning).toBeVisible();
   await expect(noSend).toHaveCount(0);
+  if (mixed) await expect(unknown).toBeVisible();
+  else await expect(unknown).toHaveCount(0);
   const retry = page.getByRole("button", { name: "Check saved attempts" });
   await retry.click();
   await expect(warning).toBeVisible();
+  if (mixed) await expect(unknown).toBeVisible();
+  expect(await stored()).toEqual(before);
+  expect(posted).toBe(0);
   await page.evaluate(() => sessionStorage.removeItem("block-record"));
   await retry.click();
   await expect(warning).toHaveCount(0);
+  if (mixed) {
+    const attempts = page.getByRole("list", { name: "Chat attempts to review" });
+    await expect(attempts.getByRole("button", { name: /Delivery unverified/ })).toBeVisible();
+    const verified = attempts.getByRole("button", { name: /No message sent/ });
+    await expect(verified).toBeVisible();
+    await verified.click();
+  }
   await expect(noSend).toBeVisible();
   await page.getByRole("button", { name: "Review saved copies" }).click();
   await expect(page.getByRole("region", { name: "Review saved copies" }).getByText("Existing readable draft before the scan failed", { exact: true })).toBeVisible();
-  expect(await record()).toBe(before);
+  expect(await stored()).toEqual(before);
   expect(posted).toBe(0);
+}
+
+test("an unreadable recovery record is not mistaken for an empty recovery list", async ({ page }) => {
+  await checkUnreadableRecoveryScan(page, false);
+});
+
+test("keeps a readable recovery attempt visible while another is temporarily unreadable", async ({ page }) => {
+  await checkUnreadableRecoveryScan(page, true);
 });
 
 test("an open second tab sees the new recovery notice without reload and dismissal preserves a destination edit", async ({ page, context }) => {
@@ -1088,5 +1132,64 @@ test("an open second tab sees the new recovery notice without reload and dismiss
   await expect(saved.getByText("Independent destination draft typed in the open tab", { exact: true })).toBeVisible();
   await expect(saved.getByText("Independent unsent source stays in the writing tab", { exact: true })).toBeVisible();
   expect(await snapshot()).toEqual(before);
+  expect(posted).toBe(0);
+});
+
+test("a later copy-review read refusal warns without hiding the previously verified attempt", async ({ page }) => {
+  const a = await openSyntheticChats(page);
+  let created = 0, posted = 0;
+  await page.addInitScript(() => {
+    const read = Storage.prototype.getItem, save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (/^a30_conv_draft_u_u1_scan-review-[12]\|draft\|/.test(key)) throw new Error("Fixture destination write failed");
+      if (key.startsWith("a30_conv_draft_u_u1_new|recovery|p1|scan-review-") && JSON.parse(value).reason !== "pending") {
+        throw new Error("Fixture status update failed");
+      }
+      save.call(this, key, value);
+    };
+    Storage.prototype.getItem = function (key) {
+      if (key === "a30_conv_draft_u_u1_new|recovery|p1|scan-review-1" && sessionStorage.getItem("blocked-scan-review")) {
+        throw new Error("Fixture selected attempt is temporarily unreadable");
+      }
+      return read.call(this, key);
+    };
+  });
+  await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 201, json: { data: { id: `scan-review-${++created}` } } }) : route.fallback());
+  await page.route("**/api/v1/conversations/scan-review-*/messages*", (route) => {
+    if (route.request().method() === "POST") posted++;
+    return route.fallback();
+  });
+  const stored = () => page.evaluate(() => Object.keys(localStorage).filter((key) =>
+    key.startsWith("a30_conv_draft_u_u1_new|recovery|p1|scan-review-")).sort().map((key) => localStorage.getItem(key)));
+  await a.start();
+  await a.composer.fill("Older text exists only in its saved attempt record");
+  await a.send();
+  await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toBeVisible();
+  await a.composer.fill("Latest readable original and second attempt");
+  await a.send();
+  await expect.poll(async () => (await stored()).length).toBe(2);
+  const before = await stored();
+  await page.reload();
+  const attempts = page.getByRole("list", { name: "Chat attempts to review" });
+  const older = attempts.getByRole("button", { name: "Attempt 2 Delivery unverified", exact: true });
+  const newer = attempts.getByRole("button", { name: "Attempt 1 Delivery unverified", exact: true });
+  await expect(older).toBeVisible();
+  await expect(newer).toBeVisible();
+  await older.click();
+  await page.evaluate(() => sessionStorage.setItem("blocked-scan-review", "1"));
+  await page.getByRole("button", { name: "Review saved copies" }).click();
+  const warning = page.getByText("We couldn't check all saved chat attempts. If a previous send was interrupted, check the chat before trying again.", { exact: true });
+  const copies = page.getByRole("region", { name: "Review saved copies" });
+  await expect(warning).toBeVisible();
+  await expect(older).toHaveAttribute("aria-pressed", "true");
+  await expect(newer).toBeVisible();
+  await expect(copies.getByText("Older text exists only in its saved attempt record", { exact: true })).toHaveCount(0);
+  await expect(copies.getByText("Latest readable original and second attempt", { exact: true })).toBeVisible();
+  await page.evaluate(() => sessionStorage.removeItem("blocked-scan-review"));
+  await page.getByRole("button", { name: "Check saved attempts" }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(copies.getByText("Older text exists only in its saved attempt record", { exact: true })).toBeVisible();
+  expect(await stored()).toEqual(before);
   expect(posted).toBe(0);
 });
