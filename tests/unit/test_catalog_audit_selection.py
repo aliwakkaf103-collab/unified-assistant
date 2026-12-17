@@ -40,6 +40,7 @@ def test_selected_audit_keeps_status_code_and_no_external_message(monkeypatch):
     result=catalog_restoration_audit.audit(['un-sdg-goal'])['upstream_checks'][0]
     assert result['current_upstream_check']=='unavailable'
     assert result['diagnostic']=={'code':'http_status','http_status':403}
+    assert result['source_urls']==['https://unstats.un.org/SDGAPI/v1/sdg/Goal/List']
     assert result['activated'] is False
 
 
@@ -50,3 +51,16 @@ def test_local_scope_rejection_records_no_source_or_query(monkeypatch):
     row=catalog_restoration_audit.audit(['dublin-city-libraries-catalog'])['upstream_checks'][0]
     assert row['current_upstream_check']=='unavailable'
     assert row['diagnostic']=={'code':'query_rejected'} and row['source_urls']==[]
+
+
+def test_local_cooldown_does_not_claim_an_upstream_attempt(monkeypatch):
+    import httpx
+
+    attempts = []
+    monkeypatch.setattr(public_provider_http, '_NEXT', {'unstats.un.org': float('inf')})
+    monkeypatch.setattr(public_provider_http, '_BUSY', set())
+    with httpx.Client(transport=httpx.MockTransport(lambda request: attempts.append(request) or httpx.Response(200))) as client:
+        monkeypatch.setattr(public_provider_http.httpx, 'stream', client.stream)
+        row = catalog_restoration_audit.audit(['un-sdg-goal'])['upstream_checks'][0]
+    assert attempts == [] and row['source_urls'] == []
+    assert row['current_upstream_check'] == 'unavailable' and row['diagnostic'] == {'code': 'local_cooldown'}

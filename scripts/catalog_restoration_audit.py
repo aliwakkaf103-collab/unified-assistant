@@ -44,8 +44,9 @@ def audit(only: list[str] | None = None) -> dict:
         try:
             result=original_get(url, params, **kw)
         except public_provider_http.ProviderReadError as exc:
-            # Local scope rejections do not record a claimed upstream URL or the rejected input.
-            if exc.code not in {'path_rejected','query_rejected'}:
+            # Policy rejections and local cooldown happen before transport. An
+            # unattempted endpoint is not evidence of an upstream check.
+            if exc.code not in {'path_rejected','query_rejected','local_cooldown'}:
                 state.targets.append(url + ('?' + urlencode(params, doseq=True) if params else ''))
             state.diagnostic = {'code': exc.code}
             if exc.status is not None:
