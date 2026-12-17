@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
 from threading import Barrier
 from unittest.mock import patch
 from pathlib import Path
@@ -228,13 +230,95 @@ class TestBackup(unittest.TestCase):
         fake = "postgresql://fake:fake-credential@not-a-host.invalid/not-a-db"
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
-            from io import StringIO
             stderr = StringIO()
             with patch.dict(os.environ, {"DATABASE_URL": fake}), patch.object(mod, "open_operator_database", side_effect=ValueError(fake)), patch.object(sys, "stderr", stderr):
                 rc = mod.main([str(root / "export.json"), "--database", "not-a-db", "--all-tenants"])
             self.assertEqual(rc, 1)
             self.assertEqual(stderr.getvalue().strip(), "Export refused: could not read the selected database safely.")
             self.assertEqual(list(root.iterdir()), [])
+
+    def test_read_only_sqlite_export_includes_committed_wal_rows(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            source = Path(scratch) / "wal-fixture.db"
+            url = f"sqlite:///{source}"
+            init_db(url)
+            actor = sqlite3.connect(source)
+            try:
+                self.assertEqual(actor.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+                actor.execute("PRAGMA wal_autocheckpoint=0")
+                tenant = str(uuid4())
+                actor.execute("INSERT INTO tenants (id,slug,name,created_at,updated_at) VALUES (?,?,?,?,?)",
+                              (tenant, "wal-fixture", "Synthetic WAL tenant", utc_now(), utc_now()))
+                actor.commit()
+                self.assertTrue(source.with_name(source.name + "-wal").is_file())
+                reader = mod.open_operator_database(url)
+                try:
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
+                        reader.execute("CREATE TABLE refused_write (id INTEGER)")
+                    reader.rollback()
+                    payload = mod.export_snapshot(reader, str(source), tenant_id=tenant)
+                    self.assertEqual([r["id"] for r in payload["tables"]["tenants"]], [tenant])
+                finally:
+                    reader.close()
+            finally:
+                actor.close()
+
+    def test_sqlite_wal_open_failure_never_produces_an_archive(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            source = root / "existing-wal-fixture.db"
+            source.touch()
+            path = root / "refused.json"
+            with patch.dict(os.environ, {"DATABASE_URL": f"sqlite:///{source}"}), patch.object(
+                mod.sqlite3, "connect", side_effect=sqlite3.OperationalError("simulated WAL sidecar unavailable")
+            ), patch.object(sys, "stderr", StringIO()) as stderr:
+                rc = mod.main([str(path), "--database", str(source), "--all-tenants"])
+            self.assertEqual(rc, 1)
+            self.assertEqual(stderr.getvalue().strip(), "Export refused: could not read the selected database safely.")
+            self.assertEqual(list(root.iterdir()), [source])
+
+    def test_directory_fsync_failure_removes_new_archive_when_cleanup_succeeds(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            real_fsync = os.fsync
+            path = root / "not-durable.json"
+
+            def fail_directory(fd):
+                if stat.S_ISDIR(os.fstat(fd).st_mode):
+                    raise OSError("synthetic directory fsync error")
+                real_fsync(fd)
+
+            with patch.object(mod.os, "fsync", side_effect=fail_directory):
+                with self.assertRaisesRegex(OSError, "directory fsync"):
+                    mod.write_private(path, {"synthetic": True})
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_temp_cleanup_failure_reports_refusal_even_if_names_remain(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            source = root / "source.db"
+            target = root / "do-not-use.json"
+            url = f"sqlite:///{source}"
+            init_db(url)
+            real_unlink = os.unlink
+
+            def fail_temp(path, *args, **kwargs):
+                if isinstance(path, str) and path.startswith(".backup-"):
+                    raise OSError("synthetic temp cleanup error")
+                return real_unlink(path, *args, **kwargs)
+
+            with patch.dict(os.environ, {"DATABASE_URL": url}), patch.object(mod.os, "unlink", side_effect=fail_temp), patch.object(sys, "stderr", StringIO()) as stderr:
+                rc = mod.main([str(target), "--database", str(source), "--all-tenants"])
+            self.assertEqual(rc, 1)
+            self.assertIn("Export refused", stderr.getvalue())
+            leftovers = list(root.glob(".backup-*"))
+            self.assertEqual(len(leftovers), 1)
+            self.assertTrue(target.samefile(leftovers[0]))
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+
+    def test_column_filter_does_not_scrub_free_text(self):
+        note = "Synthetic note containing a fictional password"
+        self.assertEqual(mod.clean_row({"password_hash": "not-real", "content": note}), {"content": note})
 
     def test_concurrent_output_never_replaces_the_winner(self):
         with tempfile.TemporaryDirectory() as scratch:

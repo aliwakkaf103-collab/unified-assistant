@@ -20,8 +20,10 @@ Not done: a Neon branch rehearsal (needs Neon credentials), measured RPO/RTO on 
 
 ## Export
 - `GET /api/v1/memory/export` (own memory) and the conversation export are the user-facing exports.
-- [`scripts/backup_export.py`](dev/scripts/backup_export.md) is the private operator CLI, not an archive to distribute to tenants. The operator must explicitly choose `--tenant TENANT_UUID` or `--all-tenants`. A unit test requires every table to be either exported or listed with an exclusion reason.
-- Never exported: credentials and tokens, tool connection config, document chunks and embeddings, attachment binaries, transient queues, security telemetry.
+- [`scripts/backup_export.py`](dev/scripts/backup_export.md) is for trusted operators only. Neither `--tenant TENANT_UUID` nor `--all-tenants` produces a tenant-shareable archive. The all-tenants archive includes allowlisted personal data. Do not distribute either as a user export.
+- The allowlist omits credential tables, tool connection config, document chunks and embeddings, attachment binaries, transient queues, and security telemetry. It also drops certain columns by name. It does not detect or remove secrets or personal information embedded in retained content, such as messages, notes, or audit metadata. A test requires every table to have an export or exclusion decision.
+- Use SQLite only for an authorized local rehearsal, not as a production backup source. `APP_ENV` does not enforce that local-only rule for this CLI. Opening an existing database read-only does not promise WAL/SHM side-effect-free access; see [SQLite's read-only WAL requirements](https://sqlite.org/wal.html#readonly).
+
 
 ## Migration safety review
 Chain 0001 to 0037, one head, all with downgrade (`scripts/migration_dryrun_check.py`: 0 problems). Verified on real PG16: upgrade head, downgrade to 0030 and back, downgrade to 0007 and back. 0030 to 0037 only add constant-default columns or new tables. 0021 (indexes) and 0024 (UPDATE then SET NOT NULL) take short locks, fine at current size. Revisit before tables get large.
