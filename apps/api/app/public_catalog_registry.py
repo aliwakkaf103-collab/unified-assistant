@@ -187,6 +187,7 @@ _ENTRIES=(
     ('montevideo-cultural-spaces-catalog', 'app.catalog_ordinary69', 'montevideo_cultural_spaces_catalog', 'Uruguay Open Data Catalog'),
     ('chile-digital-library-reference', 'app.catalog_ordinary69', 'chile_digital_library_reference', 'Chile National Cultural Heritage Service'),
     ('cartagena-museum-network-catalog', 'app.catalog_ordinary69', 'cartagena_museum_network_catalog', 'Colombia National Open Data Portal'),
+    ('erara-lalande-astronomy-reference', 'app.catalog_ordinary72', 'erara_lalande_astronomy_reference', 'Swiss e-rara catalog'),
     ('france-joconde-dataset-catalog', 'app.catalog_ordinary71', 'france_joconde_catalog', 'France Open Data Catalog'),
     ('finto-yso-libraries-reference', 'app.catalog_ordinary70', 'finto_libraries_reference', 'National Library of Finland Finto'),
 )
