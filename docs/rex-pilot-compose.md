@@ -16,3 +16,27 @@ The local Python lifespan test uses the full guarded app, a PostgreSQL Unix sock
 Rex starts closed to HTTP until the guarded lifespan completes both the receipt-schema check and the application's normal startup. Uvicorn must run with `--lifespan on`; a preview adapter that skips lifespan must remain unavailable, not bypass this gate. Confirm a protected preview actually runs the required lifespan before treating any endpoint as usable. A closed response is intentionally generic and does not identify the database, role or revision.
 
 The migration owner owns `alembic_version`. Give the runtime role SELECT only on that table, including after restore: verify effective privileges through role membership and defaults, not just the last explicit grant. Review any broad database/default grants for accidental INSERT, UPDATE, DELETE or stronger permissions. Preserve a separate nonowner runtime role, RLS, tenant binding and receipt-column privileges. The startup check confirms the pinned version and archive-column read via the runtime role; it does not certify database identity, grants/RLS as a whole, or actual pooled admission. After migration/restore verify these independently and use the approved synthetic webhook check. Advance the exact revision pin only with a reviewed migration.
+
+### Pre-preview operator checklist
+
+1. Render the complete target configuration and inspect the deployed route map. Every API path, including readiness and webhooks, must reach the guarded factory. Bring up only the isolated target. The general `app.main:app` entrypoint and its DB-only `/readyz` are not evidence of a guarded pilot. Check the actual adapter runs ASGI lifespan; the local latch opens at the end of startup, just before the protocol acknowledgement, so also verify the real target is not routing traffic prematurely.
+2. Inspect the actual protected preview URL while signed out, followed by the normal authenticated preview. In both cases check the HTML, the hashed JavaScript referenced by that HTML and the service-worker response. A CDN may serve assets outside ASGI. Verify each response is protected as intended and does not expose private content on another generated origin. Use the approved access path, never a protection bypass. Confirm the canonical production alias, webhook, and legacy services remain untouched.
+3. After every migration or restore, run the read-only query below in the intended isolated database as the actual runtime login, then again under its effective receipt role (`SET LOCAL ROLE ai_app_user` inside a read-only transaction). Expect `can_read` true and all other fields false. A missing row, inability to verify, extra grants, or possible owner-membership fails the preview gate. The migration owner may need to fix privileges separately; do not grant write access to clear a startup error. Verify tenant RLS and one synthetic pooled webhook-and-receipt smoke separately; this startup probe uses a bounded, non-pooled connection.
+
+```sql
+SELECT
+  has_table_privilege(current_user, c.oid, 'SELECT') AS can_read,
+  pg_has_role(current_user, c.relowner, 'MEMBER') AS owner_or_member,
+  has_table_privilege(current_user, c.oid, 'SELECT WITH GRANT OPTION')
+    OR has_any_column_privilege(current_user, c.oid, 'SELECT WITH GRANT OPTION') AS can_grant_read,
+  has_any_column_privilege(current_user, c.oid, 'INSERT')
+    OR has_any_column_privilege(current_user, c.oid, 'UPDATE')
+    OR has_table_privilege(current_user, c.oid, 'DELETE')
+    OR has_table_privilege(current_user, c.oid, 'TRUNCATE')
+    OR has_any_column_privilege(current_user, c.oid, 'REFERENCES')
+    OR has_table_privilege(current_user, c.oid, 'TRIGGER') AS can_modify_or_extend
+FROM pg_catalog.pg_class AS c
+WHERE c.oid = to_regclass('public.alembic_version');
+```
+
+Inspect broad and inherited privileges alongside this proof. Where supported by the PostgreSQL major version, also inspect maintenance privileges. Keep the result as booleans in the review record; do not copy the DSN or secrets into it.

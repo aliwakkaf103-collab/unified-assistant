@@ -490,6 +490,9 @@ def test_cold_guarded_startup_gate(pg, tmp_path, mode, case):
         with psycopg.connect(runtime_url) as conn:
             conn.execute('SELECT archived_at FROM telegram_pilot_receipts LIMIT 0')
             conn.execute('SET LOCAL ROLE ai_app_user')
+            assert conn.execute('SELECT version_num FROM alembic_version').fetchall() == [
+                ('0057_tg_receipt_retention',),
+            ]
             conn.execute('SELECT phase FROM telegram_pilot_receipts LIMIT 0')
             with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
                 conn.execute('SELECT archived_at FROM telegram_pilot_receipts LIMIT 0')
@@ -560,9 +563,15 @@ def assert_http_closed():
     # Deliberately skip lifespan here to model a host that dispatches anyway.
     client = TestClient(application, base_url=base_url)
     try:
-        for path in (session_path, *ready_paths):
-            response = client.get(path)
-            assert response.status_code == 503, (path, response.status_code)
+        responses = [client.get(path) for path in (session_path, *ready_paths)]
+        responses.append(client.post('/api/v1/channels/telegram/webhook/retention-fixture', json={}))
+        for response in responses:
+            assert response.status_code == 503, (response.request.url.path, response.status_code)
+            assert response.headers['cache-control'] == 'no-store'
+            assert response.headers['content-type'] == 'application/json'
+            assert response.json() == {'error': {
+                'code': 'PILOT_NOT_READY', 'message': 'Rex startup has not completed.',
+            }}
     finally:
         client.close()
 
@@ -592,21 +601,27 @@ app_main.init_db = mark_init
 embedded_worker.start = inspect_late_startup
 client = TestClient(application, base_url=base_url)
 if case in ('stale', 'multihead', 'missing_column', 'missing_select'):
-    errors = {
-        'stale': RuntimeError,
-        'multihead': RuntimeError,
-        'missing_column': (RuntimeError, psycopg.errors.UndefinedColumn),
-        'missing_select': (RuntimeError, psycopg.errors.InsufficientPrivilege),
-    }
-    with pytest.raises(errors[case]):
+    gate_reason = 'Rex receipt schema is not ready; verify the reviewed migration and runtime role'
+    with pytest.raises(RuntimeError) as refusal:
         with client:
             pytest.fail('invalid receipt schema or privileges allowed lifespan startup')
+    assert str(refusal.value) == gate_reason
+    # The gate masks diagnostics, but suppressed exception context still distinguishes
+    # the deliberately broken check from an unrelated connection or config error.
+    reason = refusal.value.__context__
+    if case in ('stale', 'multihead'):
+        assert isinstance(reason, RuntimeError)
+        assert str(reason) == 'Unexpected receipt schema revision'
+    elif case == 'missing_column':
+        assert isinstance(reason, psycopg.errors.UndefinedColumn)
+    else:
+        assert isinstance(reason, psycopg.errors.InsufficientPrivilege)
     assert startup == []  # rejected before normal startup, not by a later hook
     assert_http_closed()
 else:
     assert_http_closed()  # correct DB, but lifespan has not been started
     if case == 'startup_failed':
-        with pytest.raises(FixtureStartupFailure):
+        with pytest.raises(FixtureStartupFailure, match='^synthetic late startup failure$'):
             with client:
                 pytest.fail('synthetic startup failure was swallowed')
         assert_http_closed()
@@ -620,6 +635,7 @@ else:
                 assert response.status_code == 200 and response.json()['data']['db'] == 'ok'
             assert client.post('/api/v1/devices/enroll', json={}).status_code == 403
             assert client.post('/api/v1/channels/telegram/webhook/retention-fixture', json={}).status_code == 401
+        assert_http_closed()  # the latch resets on normal shutdown
     assert startup == ['init_db', 'worker_start']
 """
     run = subprocess.run([sys.executable, '-c', program, case], cwd=root, env=env,

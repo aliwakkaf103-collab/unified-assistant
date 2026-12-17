@@ -210,3 +210,46 @@ def test_unstarted_pilot_latch_never_calls_wrapped_http(monkeypatch):
         assert started.get('/api/v1/readyz').status_code == 200
     assert TestClient(application).get('/api/v1/readyz').status_code == 503
     assert calls == [True]
+
+
+def test_direct_shared_app_keeps_general_api_lifespan(tmp_path, pytestconfig):
+    """A fresh app.main:app launch is the general API, not a Rex entrypoint."""
+    env = {
+        'APP_ENV': 'test',
+        'A30_EMBEDDED_WORKER': 'false',
+        'HOME': str(tmp_path),
+        'DATABASE_URL': 'sqlite:///' + str(tmp_path / 'general-api.db'),
+        'PYTHONPATH': os.pathsep.join((*[str(path) for path in pytestconfig.getini('pythonpath')], os.environ.get('PYTHONPATH', ''))),
+    }
+    program = """
+import sys
+from unittest.mock import Mock
+
+from fastapi.testclient import TestClient
+from app import telegram_pilot_pg
+
+assert 'app.main' not in sys.modules
+probe = Mock(side_effect=AssertionError('general API ran the Rex receipt schema probe'))
+telegram_pilot_pg.require_receipt_schema = probe
+from app.main import app
+
+assert all(m.cls.__name__ != 'PilotStartupGate' for m in app.user_middleware)
+assert not getattr(app.state, 'rex_pilot_installed', False)
+assert not hasattr(app.state, 'rex_startup_ready')
+# As with a server that skips lifespan, this client only dispatches HTTP.
+unstarted = TestClient(app)
+try:
+    response = unstarted.get('/api/v1/livez')
+    assert response.status_code == 200 and response.json()['data']['status'] == 'alive'
+finally:
+    unstarted.close()
+
+# Normal shared API startup must also succeed without Rex configuration or PostgreSQL.
+with TestClient(app) as started:
+    response = started.get('/api/v1/readyz')
+    assert response.status_code == 200 and response.json()['data']['db'] == 'ok'
+probe.assert_not_called()
+"""
+    run = subprocess.run([sys.executable, '-c', program], cwd=ROOT, env=env,
+                         capture_output=True, text=True, timeout=25)
+    assert run.returncode == 0, (run.stdout + run.stderr)[-6000:]
