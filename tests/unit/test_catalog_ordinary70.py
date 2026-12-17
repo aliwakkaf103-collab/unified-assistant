@@ -1,10 +1,12 @@
 import pytest
 
 from app import public_provider_http as transport, quick_answers
-from app.catalog_ordinary70 import _CONCEPT, _SCHEME, _SOURCE
 from app.verified_source_reply import ProviderReply, ProviderStatus
 
 SLUG = 'finto-yso-libraries-reference'
+_CONCEPT = 'http://www.yso.fi/onto/yso/p2787'
+_SCHEME = 'http://www.yso.fi/onto/yso/'
+_SOURCE = 'https://api.finto.fi/rest/v1/yso/data'
 QUERIES = ('finto libraries subject reference', 'مرجع موضوع المكتبات بفنتو')
 
 

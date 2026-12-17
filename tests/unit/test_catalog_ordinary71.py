@@ -1,10 +1,16 @@
 import pytest
 
 from app import public_provider_http as transport, quick_answers
-from app.catalog_ordinary71 import _DATASET_ID, _DATASET_SLUG, _ORGANIZATION_SLUG, _PUBLISHER, _REFERENCE, _SOURCE, _TITLE
 from app.verified_source_reply import ProviderReply, ProviderStatus
 
 SLUG = 'france-joconde-dataset-catalog'
+_DATASET_ID = '5b448216a3a729752eb11d6f'
+_DATASET_SLUG = 'collections-des-musees-de-france-base-joconde'
+_ORGANIZATION_SLUG = 'ministere-de-la-culture-et-de-la-communication'
+_PUBLISHER = 'Ministère de la Culture'
+_REFERENCE = 'https://www.data.gouv.fr/datasets/collections-des-musees-de-france-base-joconde'
+_SOURCE = 'https://www.data.gouv.fr/api/1/datasets/collections-des-musees-de-france-base-joconde/'
+_TITLE = 'Collections des musées de France : base Joconde'
 PHRASES = ('france joconde museum dataset', 'فهرس بيانات متاحف فرنسا جوكوند')
 
 
