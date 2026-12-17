@@ -2,6 +2,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { setDraftScope } from "../drafts";
 import { I18nProvider } from "../i18n/I18nContext";
 import { TRANSLATIONS } from "../i18n/translations";
 
@@ -16,7 +17,7 @@ vi.mock("../api/client", async (orig) => {
 });
 import { ConversationsScreen } from "./ConversationsScreen";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); setDraftScope(""); });
 
 function json(body: unknown) {
   return Promise.resolve(body);
@@ -25,6 +26,7 @@ function json(body: unknown) {
 describe("B083: failed send parks a retryable bubble", () => {
   beforeEach(() => {
     localStorage.clear();
+    setDraftScope("offline-fixture-account");
     apiFetchMock.mockReset();
     apiFetchMock.mockImplementation((path: string, opts?: { method?: string }) => {
       if (path === "/conversations" && opts?.method === "POST") return json({ id: "c1" });

@@ -1,5 +1,6 @@
 import { ERROR_COPY_BY_CODE, errorCopyFor } from "./errorCopy";
 import { notifySessionExpired } from "./sessionExpiry";
+import { advanceAuthEpoch, captureAuthEpoch, isCurrentAuthEpoch } from "./authEpoch";
 import { reportApiFailure } from "../errorReporting";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "/api/v1").replace(/\/+$/, "");
@@ -136,40 +137,41 @@ function getPostHogHeaders(): Record<string, string> {
   };
 }
 
-let refreshInFlight: Promise<boolean> | null = null;
+type Epoch = ReturnType<typeof captureAuthEpoch>;
+let refreshInFlight: { epoch: Epoch; result: Promise<boolean> } | null = null;
 
-async function tryRefreshSession(): Promise<boolean> {
-  if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      try {
-        const csrf = getCookie("ai_csrf_token");
-        const res = await fetch(`${API_BASE}/auth/refresh`, {
-          method: "POST",
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-            ...(csrf ? { "X-CSRF-Token": csrf } : {}),
-            ...getPostHogHeaders(),
-          },
-        });
-        if (!res.ok) return false;
-        return true;
-      } catch {
-        return false;
-      } finally {
-        refreshInFlight = null;
-      }
-    })();
-  }
-  return refreshInFlight;
+async function tryRefreshSession(epoch: Epoch): Promise<boolean> {
+  requireCurrentSession(epoch);
+  if (refreshInFlight && isCurrentAuthEpoch(refreshInFlight.epoch)) return refreshInFlight.result;
+  const result = (async () => {
+    try {
+      const csrf = getCookie("ai_csrf_token");
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+          ...getPostHogHeaders(),
+        },
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  })();
+  refreshInFlight = { epoch, result };
+  try { return await result; }
+  finally { if (refreshInFlight?.result === result) refreshInFlight = null; }
 }
 
-async function safeFetch(input: string, init: RequestInit): Promise<Response> {
+async function safeFetch(input: string, init: RequestInit, epoch: Epoch): Promise<Response> {
   const method = String(init.method || "GET").toUpperCase();
   // Reads are idempotent: one quiet retry absorbs a dropped connection or a free-tier
   // cold start without surfacing a "can't reach the server" error. Writes never retry.
   const attempts = method === "GET" || method === "HEAD" ? 2 : 1;
   for (let attempt = 1; ; attempt += 1) {
+    requireCurrentSession(epoch);
     try {
       return await fetch(input, init);
     } catch (err) {
@@ -187,28 +189,39 @@ async function safeFetch(input: string, init: RequestInit): Promise<Response> {
 // summary). Keep the last good answer for 30 s. Any write clears it, so a profile or security change
 // is never hidden; errors are never cached.
 export const ME_CACHE_TTL_MS = 30_000;
-let meCache: { at: number; value: unknown } | null = null;
+let meCache: { at: number; value: unknown; epoch: ReturnType<typeof captureAuthEpoch> } | null = null;
+let meCacheRevision = 0;
 
 export function clearMeCache(): void {
   meCache = null;
+  meCacheRevision += 1;
 }
 
 export function primeMeCache(value: unknown, now = Date.now()): void {
-  meCache = { at: now, value };
+  meCache = { at: now, value, epoch: captureAuthEpoch() };
 }
 
 export async function apiFetchMe<T>(opts: { force?: boolean; now?: number } = {}): Promise<T> {
   const now = opts.now ?? Date.now();
-  if (!opts.force && meCache && now - meCache.at < ME_CACHE_TTL_MS) return meCache.value as T;
+  if (!opts.force && meCache && isCurrentAuthEpoch(meCache.epoch) && now - meCache.at < ME_CACHE_TTL_MS) return meCache.value as T;
+  const epoch = captureAuthEpoch();
+  const cacheRevision = meCacheRevision;
   const value = await apiFetch<T>("/me");
-  primeMeCache(value, opts.now ?? Date.now());
+  requireCurrentSession(epoch);
+  if (cacheRevision === meCacheRevision) primeMeCache(value, opts.now ?? Date.now());
   return value;
 }
 
+function requireCurrentSession(epoch: ReturnType<typeof captureAuthEpoch>): void {
+  if (isCurrentAuthEpoch(epoch)) return;
+  throw new ApiClientError("SESSION_CHANGED", currentLang() === "ar" ? "تغيّرت الجلسة." : "The session changed.", 0);
+}
+
 export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry = true): Promise<T> {
+  const epoch = captureAuthEpoch();
   const method = (init?.method || "GET").toUpperCase();
   const isMutating = !["GET", "HEAD", "OPTIONS"].includes(method);
-  if (isMutating) meCache = null;
+  if (isMutating) clearMeCache();
   const csrf = isMutating ? getCookie("ai_csrf_token") : "";
 
   const res = await safeFetch(`${API_BASE}${path}`, {
@@ -220,15 +233,19 @@ export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry =
       ...getPostHogHeaders(),
       ...(init?.headers || {}),
     },
-  });
+  }, epoch);
 
+  requireCurrentSession(epoch);
   if (res.status === 401 && allowRetry && !path.startsWith("/auth/")) {
-    const refreshed = await tryRefreshSession();
+    const refreshed = await tryRefreshSession(epoch);
+    requireCurrentSession(epoch);
     if (refreshed) {
       return apiFetch<T>(path, init, false);
     }
   }
-  if (res.status === 401 && !path.startsWith("/auth/")) notifySessionExpired();
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    notifySessionExpired();
+  }
 
   type Payload = { data?: T; error?: { code?: string; message?: string }; message?: string };
   let payload = null as Payload | null;
@@ -239,6 +256,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry =
     if (res.ok) throw new ApiClientError("INTERNAL_ERROR", localizeApiMessage("INTERNAL_ERROR", "Request failed", 500), 500);
   }
 
+  if (res.status !== 401) requireCurrentSession(epoch);
   if (!res.ok) {
     const code = payload?.error?.code || "INTERNAL_ERROR";
     const msg = payload?.error?.message || payload?.message || "Request failed";
@@ -247,6 +265,10 @@ export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry =
   }
   if (!payload) throw new ApiClientError("INTERNAL_ERROR", localizeApiMessage("INTERNAL_ERROR", "Request failed", 500), 500);
 
+  if (method === "POST" && (path === "/auth/session" || path === "/auth/logout")) {
+    advanceAuthEpoch(true);
+    clearMeCache();
+  }
   return (payload.data !== undefined ? payload.data : (payload as unknown as T));
 }
 
@@ -256,6 +278,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry =
  * error bodies are JSON, success bodies come back as a Blob.
  */
 export async function apiFetchBlob(path: string, init?: RequestInit, allowRetry = true): Promise<Blob> {
+  const epoch = captureAuthEpoch();
   const method = (init?.method || "GET").toUpperCase();
   const isMutating = !["GET", "HEAD", "OPTIONS"].includes(method);
   const csrf = isMutating ? getCookie("ai_csrf_token") : "";
@@ -269,15 +292,19 @@ export async function apiFetchBlob(path: string, init?: RequestInit, allowRetry 
       ...getPostHogHeaders(),
       ...(init?.headers || {}),
     },
-  });
+  }, epoch);
 
+  requireCurrentSession(epoch);
   if (res.status === 401 && allowRetry && !path.startsWith("/auth/")) {
-    const refreshed = await tryRefreshSession();
+    const refreshed = await tryRefreshSession(epoch);
+    requireCurrentSession(epoch);
     if (refreshed) {
       return apiFetchBlob(path, init, false);
     }
   }
-  if (res.status === 401 && !path.startsWith("/auth/")) notifySessionExpired();
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    notifySessionExpired();
+  }
 
   if (!res.ok) {
     let code = "INTERNAL_ERROR";
@@ -293,7 +320,9 @@ export async function apiFetchBlob(path: string, init?: RequestInit, allowRetry 
     throw new ApiClientError(code, localizeApiMessage(code, msg, res.status), res.status);
   }
 
-  return res.blob();
+  const blob = await res.blob();
+  requireCurrentSession(epoch);
+  return blob;
 }
 
 /**

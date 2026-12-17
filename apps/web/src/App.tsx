@@ -3,7 +3,7 @@ import { SESSION_EXPIRED_EVENT } from "./api/sessionExpiry";
 import { bootTimeoutSignal, isAbortError } from "./api/bootTimeout";
 import { BootRetry } from "./components/BootRetry";
 import { WakingHint } from "./components/WakingHint";
-import { apiFetch, apiFetchMe, primeMeCache, ApiList, friendlyError, ApiClientError, clearSessionHint, hasSessionHint } from "./api/client";
+import { apiFetch, apiFetchMe, primeMeCache, clearMeCache, ApiList, friendlyError, ApiClientError, clearSessionHint, hasSessionHint } from "./api/client";
 import { StateBanner, Button, Card } from "./components/ui";
 import { ChunkBoundary } from "./components/lazy";
 import { BottomTabBar, PageHeader, ScreenId, SidebarNav, Topbar } from "./components/chrome";
@@ -17,7 +17,8 @@ import { PwaInstallPrompt } from "./pwa/InstallPrompt";
 import { TranslationKey } from "./i18n/translations";
 import { qaItems, qaMode } from "./qaPreview";
 import { SCREEN_TITLE_KEY, documentTitleFor } from "./screenTitle";
-import { purgeDrafts, setDraftScope } from "./drafts";
+import { flushCurrentDraft, purgeDrafts, setDraftScope } from "./drafts";
+import { AUTH_EPOCH_KEY, advanceAuthEpoch, captureAuthEpoch, isCurrentAuthEpoch } from "./api/authEpoch";
 import { SW_UPDATE_EVENT } from "./pwa/registerServiceWorker";
 import { clearShellCaches, readLastReload, shouldAutoReload, stampReload } from "./pwa/autoUpdate";
 import { useViewportHeightVars } from "./viewportHeight";
@@ -66,6 +67,7 @@ function DashboardApp() {
   const [error, setError] = useState<string | null>(null);
 
   const [me, setMe] = useState<Record<string, unknown> | null>(null);
+  const meEpoch = useRef<ReturnType<typeof captureAuthEpoch> | null>(null);
   const [projects, setProjects] = useState<Record<string, unknown>[]>([]);
   const [activeProjectId, setActiveProjectId] = useState("");
   const [conversations, setConversations] = useState<Record<string, unknown>[]>([]);
@@ -138,16 +140,43 @@ function DashboardApp() {
   const screenRef = useRef<ScreenId>(screen);
   screenRef.current = screen;
 
+  const clearAccountView = useCallback((preserveDraft: boolean) => {
+    if (preserveDraft) flushCurrentDraft();
+    const old = document.getElementById("a30-verified-account");
+    if (old) { old.hidden = true; old.style.display = "none"; }
+    advanceAuthEpoch();
+    clearMeCache();
+    setDraftScope("");
+    meEpoch.current = null;
+    setMe(null);
+    setProjects([]); setActiveProjectId(""); setConversations([]); setNotifications([]);
+    setTasks([]); setAgentCatalog([]); setAgentInstances([]); setMemories([]); setMemoryCursor(null);
+    setDocuments([]); setTools([]); setApprovals([]); setBudget(null); setUsage([]); setAudits([]);
+    setDevices([]); setIntegrations([]); setSkills([]); setSocAssets([]); setSocEvents([]); setSocRules([]); setSocIncidents([]);
+    setLastChatId(""); setOpenRequest(null); setDrawerOpen(false); setScreen("conversations"); setConvView("chat");
+    setLastLoadedAt(null); setLoading(false); setError(null); setBootFailed(false);
+    loadedOnceRef.current = false;
+    loadedLazyRef.current.clear();
+    manualReloadRef.current = false;
+    resetAnalytics();
+  }, []);
+
+  function validUserId(data: Record<string, unknown>) {
+    const id = (data.user as Record<string, unknown> | undefined)?.id;
+    return typeof id === "string" && /^[A-Za-z0-9-]+$/.test(id) ? id : "";
+  }
+
   // core=true also refreshes the launch set; names are the lazy endpoints to (re)fetch.
   const runLoad = useCallback(async (core: boolean, names: Lazy[]) => {
     if (!core && names.length === 0) return;
+    const epoch = captureAuthEpoch();
     setLoading(true);
     const manual = manualReloadRef.current;
     manualReloadRef.current = false;
     if (manual || (core && !loadedOnceRef.current)) setError(null);
     let firstError: unknown = null;
     const note = (err: unknown, firstTime: boolean) => {
-      if ((firstTime || manual) && firstError === null) firstError = err;
+      if (isCurrentAuthEpoch(epoch) && (firstTime || manual) && firstError === null) firstError = err;
     };
     try {
       const jobs: Promise<void>[] = [];
@@ -159,9 +188,12 @@ function DashboardApp() {
             apiFetch<ApiList>("/conversations?limit=100"),
             apiFetch<ApiList>("/notifications"),
           ]).then(([meRes, p, c, ntf]) => {
+            if (!isCurrentAuthEpoch(epoch)) return;
+            const owner = validUserId(meRes);
+            if (!owner) throw new Error("Unverified /me identity");
+            meEpoch.current = epoch;
             setMe(meRes);
-            const currentUser = meRes.user as Record<string, unknown> | undefined;
-            if (typeof currentUser?.id === "string") identifyUser(currentUser.id);
+            identifyUser(owner);
             setProjects(p.items);
             setConversations(c.items);
             setNotifications(qaItems("notifications", ntf.items) as Rows);
@@ -174,16 +206,20 @@ function DashboardApp() {
         const firstTime = !loadedLazyRef.current.has(name);
         const req = apiFetch<ApiList & Record<string, unknown>>(def.path);
         jobs.push((def.soft ? req.catch(() => ({ items: [] }) as unknown as ApiList & Record<string, unknown>) : req).then((d) => {
+          if (!isCurrentAuthEpoch(epoch)) return;
           def.apply(d);
           loadedLazyRef.current.add(name);
         }, (err) => note(err, firstTime)));
       }
       await Promise.all(jobs);
+      if (!isCurrentAuthEpoch(epoch)) return;
       if (core) setLastLoadedAt(new Date());
       if (firstError !== null) setError(friendlyError(firstError));
       else if (manual || core) setError(null);
+    } catch (err) {
+      if (isCurrentAuthEpoch(epoch)) setError(friendlyError(err));
     } finally {
-      setLoading(false);
+      if (isCurrentAuthEpoch(epoch)) setLoading(false);
     }
   }, []);
 
@@ -202,6 +238,7 @@ function DashboardApp() {
   }, [authenticated, screen]);
 
   useEffect(() => {
+    const epoch = captureAuthEpoch();
     (async () => {
       try {
         // W12: no hint cookie and no stored tokens usually means "never logged
@@ -213,8 +250,9 @@ function DashboardApp() {
         if (!hasSessionHint()) {
           const state = await probeWithShellDeadline(
             () => apiFetch<{ authenticated?: boolean }>("/auth/session-state", undefined, false).catch(() => null),
-            () => setCheckingSession(false),
+            () => { if (isCurrentAuthEpoch(epoch)) setCheckingSession(false); },
           );
+          if (!isCurrentAuthEpoch(epoch)) return;
           if (!state?.authenticated) {
             setAuthenticated(false);
             return;
@@ -222,12 +260,18 @@ function DashboardApp() {
         }
         const boot = bootTimeoutSignal();
         try {
-          primeMeCache(await apiFetch("/me", { signal: boot.signal }));
+          const identity = await apiFetch<Record<string, unknown>>("/me", { signal: boot.signal });
+          if (!isCurrentAuthEpoch(epoch)) return;
+          if (!validUserId(identity)) throw new Error("Unverified /me identity");
+          primeMeCache(identity);
+          meEpoch.current = epoch;
+          setMe(identity);
         } finally {
           boot.clear();
         }
         setAuthenticated(true);
       } catch (err) {
+        if (!isCurrentAuthEpoch(epoch)) return;
         // A 401 means the hint was stale (session expired elsewhere): drop it
         // so the next boot skips straight to the login screen. Network errors
         // keep the hint so the next visit retries.
@@ -239,7 +283,7 @@ function DashboardApp() {
         if (((err instanceof ApiClientError && (err.code === "NETWORK_ERROR" || err.status >= 500)) || isAbortError(err)) && hasSessionHint()) setBootFailed(true);
         setAuthenticated(false);
       } finally {
-        setCheckingSession(false);
+        if (isCurrentAuthEpoch(epoch)) setCheckingSession(false);
       }
     })();
   }, []);
@@ -337,23 +381,66 @@ function DashboardApp() {
 
   useEffect(() => {
     const onExpired = () => {
+      const wasVerified = meEpoch.current && isCurrentAuthEpoch(meEpoch.current);
+      clearAccountView(true);
+      if (wasVerified) advanceAuthEpoch(true);
+      clearSessionHint();
       setSessionExpired(true);
-      setMe(null);
       setAuthenticated(false);
+      setCheckingSession(false);
     };
+    const revalidate = async (preserveDraft: boolean) => {
+      clearAccountView(preserveDraft);
+      const epoch = captureAuthEpoch();
+      setCheckingSession(true);
+      setAuthenticated(false);
+      try {
+        const identity = await apiFetch<Record<string, unknown>>("/me", undefined, false);
+        if (!isCurrentAuthEpoch(epoch)) return;
+        if (!validUserId(identity)) throw new Error("Unverified /me identity");
+        meEpoch.current = epoch;
+        setMe(identity);
+        primeMeCache(identity);
+        setAuthenticated(true);
+      } catch (err) {
+        if (isCurrentAuthEpoch(epoch) && (!(err instanceof ApiClientError) || err.status !== 401)) setBootFailed(true);
+      } finally {
+        if (isCurrentAuthEpoch(epoch)) setCheckingSession(false);
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === AUTH_EPOCH_KEY || event.key === null) void revalidate(false);
+    };
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      flushCurrentDraft();
+      const old = document.getElementById("a30-verified-account");
+      if (old) { old.hidden = true; old.style.display = "none"; }
+      // Freeze old callbacks before the browser parks this document in BFCache.
+      advanceAuthEpoch();
+      setDraftScope("");
+    };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) void revalidate(false); };
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
-    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
-  }, []);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [clearAccountView]);
 
   async function handleLogout() {
+    clearAccountView(true);
+    setCheckingSession(true);
+    setAuthenticated(false);
     try {
       await apiFetch("/auth/logout", { method: "POST" });
     } finally {
-      // B117: drafts stay (scoped to this user) so they are back after the next sign-in.
-      setDraftScope("");
-      resetAnalytics();
-      setMe(null);
-      setAuthenticated(false);
+      setCheckingSession(false);
     }
   }
 
@@ -378,10 +465,9 @@ function DashboardApp() {
       <Button disabled={setupSignOut === "busy"} onClick={async () => {
         setSetupSignOut("busy");
         try {
+          flushCurrentDraft();
           await apiFetch("/auth/logout", { method: "POST" });
-          setDraftScope("");
-          resetAnalytics();
-          setMe(null);
+          clearAccountView(false);
           setAuthenticated(false);
           setSetupSignOut("idle");
         } catch { setSetupSignOut("error"); }
@@ -397,7 +483,13 @@ function DashboardApp() {
   if (!authenticated && bootFailed) return <BootRetry onRetry={() => window.location.reload()} />;
 
   if (!authenticated) {
-    return <AuthScreen sessionExpired={sessionExpired} onAuthenticated={() => { setSessionExpired(false); setAuthenticated(true); }} />;
+    return <AuthScreen sessionExpired={sessionExpired} onAuthenticated={() => { clearAccountView(false); setSessionExpired(false); setAuthenticated(true); }} />;
+  }
+
+  // No signed-in content is rendered while account identity is unknown or stale.
+  if (!me || !meEpoch.current || !isCurrentAuthEpoch(meEpoch.current) || !validUserId(me)) {
+    return error ? <BootRetry onRetry={() => window.location.reload()} /> :
+      <div role="status">{t("loadingSession")}</div>;
   }
 
   const inActiveProject = (items: Record<string, unknown>[]) => items.filter((item) => {
@@ -412,7 +504,9 @@ function DashboardApp() {
   // B041: the memory list is paged by the server (100 per page); this appends the next page.
   const loadMoreMemories = async () => {
     if (memoryCursor === null) return;
+    const epoch = captureAuthEpoch();
     const d = await apiFetch<ApiList & Record<string, unknown>>(`/memory/search?limit=100&cursor=${encodeURIComponent(memoryCursor)}`);
+    if (!isCurrentAuthEpoch(epoch)) return;
     setMemories((prev) => {
       const seen = new Set(prev.map((m) => String(m.id)));
       return [...prev, ...(qaItems("memories", d.items) as Rows).filter((m) => !seen.has(String(m.id)))];
@@ -480,7 +574,7 @@ function DashboardApp() {
   const immersive = (screen === "conversations" || screen === "history") && convView === "chat";
 
   return (
-    <div className={`app-shell${immersive ? " chat-immersive" : ""}`}>
+    <div id="a30-verified-account" key={meEpoch.current.local} className={`app-shell${immersive ? " chat-immersive" : ""}`}>
       <a
         className="skip-link"
         href="#main-content"

@@ -19,7 +19,7 @@ import { TtsPlayButton } from "../voice/TtsPlayButton";
 import { FEATURE_SOON } from "../featureAvailability";
 import { localizeDigits, relativeTime } from "./CoreScreens";
 import type { TranslationKey } from "../i18n/translations";
-import { readDraft, writeDraft, removeDraft, attachDraftFlush, DRAFT_AUTOSAVE_MS } from "../drafts";
+import { captureDraftSession, attachDraftFlush, DRAFT_AUTOSAVE_MS } from "../drafts";
 import { AttachButton } from "../attachments/AttachButton";
 import { AttachmentChips } from "../attachments/AttachmentChips";
 import { IconSearch } from "../components/icons";
@@ -372,7 +372,22 @@ export function ConversationsScreen({
   loading?: boolean;
 }) {
   const { t, lang } = useI18n();
-  const [view, setView] = useState<"chat" | "list">(startView);
+  const [view, setCurrentView] = useState<"chat" | "list">(startView);
+  const viewRef = useRef(view);
+  const editorEpoch = useRef(0);
+  const editorRevision = useRef(0);
+  const projectRef = useRef(projectId);
+  projectRef.current = projectId;
+  const mounted = useRef(true);
+  React.useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; editorEpoch.current += 1; };
+  }, []);
+  function setView(next: "chat" | "list") {
+    if (viewRef.current !== next) editorEpoch.current += 1;
+    viewRef.current = next;
+    setCurrentView(next);
+  }
   useEffect(() => {
     onViewChange?.(view);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -384,12 +399,24 @@ export function ConversationsScreen({
   }, [selectedId]);
   const [messages, setMessages] = useState<Row[]>([]);
   const [messagesError, setMessagesError] = useState(false);
-  const [content, setContent] = useState(() => {
-    return readDraft("new");
-  });
-  const contentRef = useRef("");
+  const [draftSession] = useState(captureDraftSession);
+  const [content, setContent] = useState(() => draftSession.read("new"));
+  const contentRef = useRef(content);
+  const draftDirty = useRef(false);
+  function updateComposer(next: string | ((previous: string) => string), edited = true) {
+    const text = typeof next === "function" ? next(contentRef.current) : next;
+    if (contentRef.current !== text) {
+      editorRevision.current += 1;
+      draftDirty.current = edited;
+    } else if (!edited) draftDirty.current = false;
+    contentRef.current = text;
+    setContent(text);
+  }
   const draftConvRef = useRef<string>("new");
   const [sending, setSending] = useState(false);
+  const sendingOrigin = useRef<{ project: string; id: string } | null>(null);
+  const sendingHere = sending && sendingOrigin.current?.project === projectId &&
+    sendingOrigin.current?.id === (selectedId || "new");
   const [pendingAtts, setPendingAtts] = useState<PendingAttachment[]>([]);
   const [dropActive, setDropActive] = useState(false);
   const dragDepthRef = useRef(0);
@@ -439,7 +466,28 @@ export function ConversationsScreen({
   const [transcriptCopied, setTranscriptCopied] = useState(false);
   const [expandedMsgs, setExpandedMsgs] = useState<Set<string>>(new Set());
   const [fullTimeMsgs, setFullTimeMsgs] = useState<Set<string>>(new Set());
-  const [failedSend, setFailedSend] = useState<{ text: string; attachments: Record<string, unknown>[] } | null>(null);
+  type FailedSend = { text: string; attachments: Record<string, unknown>[] };
+  const [failedSends, setFailedSends] = useState<Record<string, FailedSend>>({});
+  const failedKey = (project: string, id: string) => JSON.stringify([project, id]);
+  const failedSend = failedSends[failedKey(projectId, selectedId || "new")] ?? null;
+  function rememberFailure(project: string, id: string, next: FailedSend | null) {
+    if (!mounted.current || !draftSession.isCurrent()) return;
+    const key = failedKey(project, id);
+    setFailedSends((prev) => {
+      const updated = { ...prev };
+      if (next) updated[key] = next;
+      else delete updated[key];
+      return updated;
+    });
+  }
+  const captureEditor = () => ({
+    project: projectRef.current, id: draftConvRef.current, generation: editorEpoch.current, revision: editorRevision.current,
+  });
+  function ownsEditor(origin: ReturnType<typeof captureEditor>, exactText = false) {
+    return mounted.current && draftSession.isCurrent() && viewRef.current === "chat" &&
+      projectRef.current === origin.project && draftConvRef.current === origin.id && editorEpoch.current === origin.generation &&
+      (!exactText || editorRevision.current === origin.revision);
+  }
   const online = useOnline();
   const [draftsVersion, setDraftsVersion] = useState(0);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
@@ -460,6 +508,7 @@ export function ConversationsScreen({
   const listScrollRef = useRef<{ el: HTMLElement | null; top: number } | null>(null);
 
   const startDraft = useCallback(() => {
+    editorEpoch.current += 1;
     swapDraft("");
     setSelectedId("");
     setMessages([]);
@@ -548,16 +597,22 @@ export function ConversationsScreen({
   }
 
   // Per-conversation composer drafts: saved on switch, restored on return, cleared on send.
-  useEffect(() => {
-    contentRef.current = content;
-  }, [content]);
-
   // W22: autosave while typing (debounced) and flush when the page is hidden.
   useEffect(() => {
-    const timer = window.setTimeout(() => writeDraft(draftConvRef.current, content), DRAFT_AUTOSAVE_MS);
+    const id = draftConvRef.current;
+    const timer = window.setTimeout(() => {
+      if (draftDirty.current && draftConvRef.current === id && contentRef.current === content) {
+        draftSession.write(id, content);
+        draftDirty.current = false;
+      }
+    }, DRAFT_AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
-  }, [content]);
-  useEffect(() => attachDraftFlush(() => ({ id: draftConvRef.current, text: contentRef.current })), []);
+  }, [content, draftSession]);
+  useEffect(() => attachDraftFlush(() => {
+    if (!draftDirty.current) return null;
+    draftDirty.current = false;
+    return { id: draftConvRef.current, text: contentRef.current };
+  }, draftSession), [draftSession]);
 
   // Synchronous swap so the previous conversation's draft never renders a single
   // frame inside the newly opened one. Call before every setSelectedId.
@@ -566,8 +621,14 @@ export function ConversationsScreen({
     const next = nextId || "new";
     if (prev === next) return;
     saveDraft();
-    setContent(draftFor(next));
+    editorEpoch.current += 1;
+    voiceDraftRef.current = false;
+    setPendingAtts((prev) => {
+      prev.forEach((p) => { if (p.previewUrl) URL.revokeObjectURL(p.previewUrl); });
+      return [];
+    });
     draftConvRef.current = next;
+    updateComposer(draftFor(next), false);
   }
 
   // Flush the composer's current text into storage and re-render the rows, so
@@ -575,19 +636,21 @@ export function ConversationsScreen({
   function saveDraft() {
     const prev = draftConvRef.current;
     try {
-      const draft = contentRef.current;
-      writeDraft(prev, draft);
+      if (draftDirty.current) {
+        draftSession.write(prev, contentRef.current);
+        draftDirty.current = false;
+      }
       setDraftsVersion((v) => v + 1); // re-render rows so the draft indicator updates
     } catch { /* storage unavailable: drafts simply don't persist */ }
   }
 
   function draftFor(id: string): string {
-    return readDraft(id);
+    return draftSession.read(id);
   }
 
   function clearDraft(...ids: (string | null)[]) {
     try {
-      ids.forEach((id) => removeDraft(id));
+      ids.forEach(draftSession.remove);
       setDraftsVersion((v) => v + 1);
     } catch { /* storage unavailable */ }
   }
@@ -682,6 +745,7 @@ export function ConversationsScreen({
   const openSeqRef = useRef(0);
 
   async function openConversation(id: string, targetMessageId: string | null = null) {
+    if (!mounted.current || !draftSession.isCurrent()) return;
     const seq = ++openSeqRef.current;
     setError(null);
     // Opening a conversation always lands on the latest message (unless a
@@ -693,10 +757,11 @@ export function ConversationsScreen({
     setRenameTarget(null);
     setHighlightId(targetMessageId);
     setView("chat");
+    const origin = captureEditor();
     try {
       const unread = Number(conversations.find((c) => String(c.id) === id)?.unread_count || 0);
       const loaded = await loadMessages(id);
-      if (seq !== openSeqRef.current) return;
+      if (seq !== openSeqRef.current || !ownsEditor(origin)) return;
       setMessages(loaded);
       // Mark where the unread run starts (only when it begins inside the loaded window).
       setUnreadDividerId(unread > 0 && unread < loaded.length ? String(loaded[loaded.length - unread].id) : null);
@@ -705,7 +770,7 @@ export function ConversationsScreen({
       focusComposer();
       void markRead(id, unread > 0);
     } catch (err) {
-      if (seq !== openSeqRef.current) return;
+      if (seq !== openSeqRef.current || !ownsEditor(origin)) return;
       if (err instanceof ApiClientError && err.status === 404) {
         // Stale id (deleted, or left over from another account): drop it and go back to the list.
         setSelectedId("");
@@ -723,16 +788,17 @@ export function ConversationsScreen({
 
   // Retry after a failed message load (transient network/API blips).
   async function retryMessages() {
-    if (!selectedId) return;
+    const origin = captureEditor();
+    if (!selectedId || !ownsEditor(origin)) return;
     const seq = ++openSeqRef.current;
     setMessagesError(false);
     setError(null);
     try {
       const loaded = await loadMessages(selectedId);
-      if (seq !== openSeqRef.current) return;
+      if (seq !== openSeqRef.current || !ownsEditor(origin)) return;
       setMessages(loaded);
     } catch (err) {
-      if (seq !== openSeqRef.current) return;
+      if (seq !== openSeqRef.current || !ownsEditor(origin)) return;
       setMessages([]);
       setMessagesError(true);
       setError(friendlyError(err));
@@ -1106,12 +1172,14 @@ export function ConversationsScreen({
 
   function uploadPending(p: PendingAttachment) {
     if (!p.file) return;
+    const origin = captureEditor();
     const upload = p.kind === "image"
       ? uploadChatImage(p.file).then((r) => ({ attachment_id: r.attachment_id, mime_type: r.mime_type }))
       : uploadDocumentAttachment(projectId, p.file).then((r) => ({ document_id: r.document_id }));
     upload
-      .then((ids) => updatePending(p.localId, { ...ids, status: "ready" }))
+      .then((ids) => { if (ownsEditor(origin)) updatePending(p.localId, { ...ids, status: "ready" }); })
       .catch((err) => {
+        if (!ownsEditor(origin)) return;
         updatePending(p.localId, { status: "error" });
         setError(err instanceof Error && err.message === "image_too_large" ? t("attachmentTooLarge") : friendlyError(err));
       });
@@ -1126,105 +1194,104 @@ export function ConversationsScreen({
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
-    const text = content.trim();
+    const text = contentRef.current.trim();
     const readyAtts = pendingAtts.filter((p) => p.status === "ready");
     const anyUploading = pendingAtts.some((p) => p.status === "uploading");
-    if ((!text && !readyAtts.length) || !projectId || sending || anyUploading) return;
-    // A composer filled by voice transcription counts as a voice send: the
-    // reply then autoplays its TTS audio (the owner is voice-first).
+    const origin = captureEditor();
+    if ((!text && !readyAtts.length) || !projectId || sendingOrigin.current || anyUploading || !ownsEditor(origin)) return;
+    const initialId = origin.id;
     const sentViaVoice = voiceDraftRef.current;
     voiceDraftRef.current = false;
     setVoiceAutoplayId(null);
-    // content requires min_length 1 server-side; an attachment-only message
-    // falls back to the first filename as its caption.
     const body = text || String(readyAtts[0]?.filename || "مرفق");
     const attachments = buildMessageAttachments(readyAtts);
+    sendingOrigin.current = origin;
     setSending(true);
     setError(null);
     forceScrollRef.current = true;
     try {
-      const ok = await postMessage(body, attachments, sentViaVoice);
-      if (ok) {
-        setContent("");
-        clearDraft(selectedId, "new");
-        setFailedSend(null);
-        pendingAtts.forEach((p) => { if (p.previewUrl) URL.revokeObjectURL(p.previewUrl); });
-        setPendingAtts([]);
-      } else {
-        // Park a retryable failed bubble in the thread. The bubble owns the
-        // attachments from here (retry resends them), so the composer chips
-        // clear. The text moves into the bubble too, so the composer clears as
-        // well (Send would otherwise post a duplicate next to Retry); dismissing
-        // the bubble puts the text back in an empty composer.
-        setFailedSend({ text: body, attachments });
-        if (text) {
-          setContent("");
-          clearDraft(selectedId, "new");
-        }
-        pendingAtts.forEach((p) => { if (p.previewUrl) URL.revokeObjectURL(p.previewUrl); });
-        setPendingAtts([]);
+      const outcome = await postMessage(origin, body, attachments, sentViaVoice);
+      if (outcome === "abandoned") return;
+      rememberFailure(origin.project, origin.id, outcome === "failed" ? { text: body, attachments } : null);
+      if (!ownsEditor(origin, true)) return;
+      if (text || outcome === "sent") {
+        updateComposer("", false);
+        clearDraft(origin.id, initialId);
       }
+      pendingAtts.forEach((p) => { if (p.previewUrl) URL.revokeObjectURL(p.previewUrl); });
+      setPendingAtts([]);
     } finally {
-      setSending(false);
+      sendingOrigin.current = null;
+      if (mounted.current && draftSession.isCurrent()) setSending(false);
     }
   }
 
-  // The actual send, shared by handleSend and the failed-bubble retry.
-  async function postMessage(body: string, attachments: Record<string, unknown>[], sentViaVoice: boolean): Promise<boolean> {
+  // Never start a follow-on write from a superseded editor. A message already
+  // submitted belongs to its original thread; do not move its result or retry to another.
+  async function postMessage(
+    origin: ReturnType<typeof captureEditor>, body: string, attachments: Record<string, unknown>[], sentViaVoice: boolean,
+  ): Promise<"sent" | "failed" | "abandoned"> {
     try {
-      let id = selectedId;
-      if (!id) {
-        // Create-on-first-message: no empty dead conversations pile up. No title -> the AI names it.
-        const created = await apiFetch<{ id: string }>("/conversations", { method: "POST", body: JSON.stringify({ project_id: projectId }) });
-        id = created.id;
-        draftConvRef.current = id;
-        setSelectedId(id);
+      if (!ownsEditor(origin, true)) return "abandoned";
+      if (origin.id === "new") {
+        const created = await apiFetch<{ id: string }>("/conversations", { method: "POST", body: JSON.stringify({ project_id: origin.project }) });
+        if (!ownsEditor(origin, true)) return "abandoned";
+        origin.id = created.id;
+        draftConvRef.current = origin.id;
+        setSelectedId(origin.id);
       }
+      const id = origin.id;
       setHighlightId(null);
       await apiFetch(`/conversations/${id}/messages`, { method: "POST", body: JSON.stringify({ content: body, attachments }) });
-      // The message is stored from here on. A failure while refreshing the
-      // thread must not park it as a failed send: Retry would post a duplicate.
+      if (!ownsEditor(origin)) return "sent";
       try {
         const loaded = await loadMessages(id);
+        if (!ownsEditor(origin)) return "sent";
         setMessages(loaded);
-        await markRead(id, false); // the reply is on screen, so it is already read
+        await markRead(id, false);
+        if (!ownsEditor(origin)) return "sent";
         if (sentViaVoice) {
           const lastReply = [...loaded].reverse().find((m) => m.sender_type !== "user");
           if (lastReply) setVoiceAutoplayId(String(lastReply.id));
         }
         await onReload();
       } catch (err) {
-        setError(friendlyError(err));
+        if (ownsEditor(origin)) setError(friendlyError(err));
       }
-      return true;
+      return "sent";
     } catch (err) {
-      setError(friendlyError(err));
-      return false;
+      if (ownsEditor(origin)) setError(friendlyError(err));
+      return "failed";
     }
   }
 
   function dismissFailedSend() {
-    if (failedSend && !content.trim() && failedSend.attachments.length === 0) setContent(failedSend.text);
-    setFailedSend(null);
+    const origin = captureEditor();
+    if (!failedSend || !ownsEditor(origin)) return;
+    if (!contentRef.current.trim() && failedSend.attachments.length === 0) updateComposer(failedSend.text);
+    rememberFailure(origin.project, origin.id, null);
   }
 
   async function retryFailedSend() {
-    if (!failedSend || sending) return;
+    const origin = captureEditor();
+    if (!failedSend || sendingOrigin.current || !ownsEditor(origin)) return;
+    const initialId = origin.id;
+    sendingOrigin.current = origin;
     setSending(true);
     setError(null);
     forceScrollRef.current = true;
     try {
-      const ok = await postMessage(failedSend.text, failedSend.attachments, false);
-      if (ok) {
-        setFailedSend(null);
-        // The composer still holds the failed draft: clear it only if untouched.
-        if (content.trim() === failedSend.text.trim()) {
-          setContent("");
-          clearDraft(selectedId);
+      const outcome = await postMessage(origin, failedSend.text, failedSend.attachments, false);
+      if (outcome === "sent") {
+        rememberFailure(origin.project, initialId, null);
+        if (ownsEditor(origin, true) && contentRef.current.trim() === failedSend.text.trim()) {
+          updateComposer("", false);
+          clearDraft(origin.id, initialId);
         }
       }
     } finally {
-      setSending(false);
+      sendingOrigin.current = null;
+      if (mounted.current && draftSession.isCurrent()) setSending(false);
     }
   }
 
@@ -1487,13 +1554,13 @@ export function ConversationsScreen({
                 );
               })
             )}
-            {sending && (
+            {sendingHere && (
             <div className="msg msg-agent msg-typing" role="status" aria-label={t("typingDots")}>
               <span className="msg-who">{t("senderA30")}</span>
               <span className="typing-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
             </div>
           )}
-          {sending && <WakingHint active delayMs={12000} />}
+          {sendingHere && <WakingHint active delayMs={12000} />}
           {failedSend && (
               <div className="msg msg-mine msg-failed" {...bubbleLongPressProps("local-failed")}>
                 <span className="msg-who">{t("senderYou")} · {t("sendFailed")}</span>
@@ -1524,9 +1591,10 @@ export function ConversationsScreen({
             <AttachButton disabled={!projectId || sending} onFiles={addAttachmentFiles} />
             <VoiceRecorderButton
               disabled={!projectId || sending}
+              captureOwner={() => { const origin = captureEditor(); return () => ownsEditor(origin, true); }}
               onText={(text) => {
                 voiceDraftRef.current = true;
-                setContent((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+                updateComposer((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
               }}
               onError={(message) => setError(message)}
             />
@@ -1538,13 +1606,13 @@ export function ConversationsScreen({
               aria-label={t("messagePlaceholder")}
               rows={1}
               value={content}
-              onChange={(e) => setContent(e.target.value)}
+              onChange={(e) => updateComposer(e.target.value)}
               onPaste={(e) => {
                 // Pasted images/files become attachments instead of a broken blob URL.
                 const files = Array.from(e.clipboardData?.files || []);
                 if (!files.length) return;
                 e.preventDefault();
-                addAttachmentFiles(files);
+                if (!sending) addAttachmentFiles(files);
               }}
               onKeyDown={(e) => {
                 // Enter sends; Shift+Enter inserts a newline.
@@ -1555,7 +1623,7 @@ export function ConversationsScreen({
               }}
               placeholder={t("messagePlaceholder")}
               title={t("composerHint")}
-              disabled={!projectId || sending}
+              disabled={!projectId}
             />
             <Button type="submit" disabled={!projectId || sending || (!content.trim() && !pendingAtts.some((p) => p.status === "ready")) || pendingAtts.some((p) => p.status === "uploading")}>{t("send")}</Button>
           </form>
@@ -1634,7 +1702,7 @@ export function ConversationsScreen({
               const hitConv = conversations.find((c) => String(c.id) === h.conversation_id);
               void draftsVersion; // re-read storage after every draft change
               let hitDraft = "";
-              hitDraft = readDraft(String(h.conversation_id)).trim();
+              hitDraft = draftSession.read(String(h.conversation_id)).trim();
               return (
                 <button key={h.conversation_id} id={`conv-hit-${h.conversation_id}`} type="button" className={`conv-row conv-row-btn${hi === activeHit ? " conv-hit-active" : ""}`} onClick={() => openConversation(h.conversation_id, h.message_id)}>
                   <span className="conv-avatar" aria-hidden="true">{(h.title.trim()[0] || "?").toUpperCase()}</span>
@@ -1678,7 +1746,7 @@ export function ConversationsScreen({
                             {(() => {
                               void draftsVersion; // re-read storage after every draft change
                               let draft = "";
-                              draft = readDraft(id).trim();
+                              draft = draftSession.read(id).trim();
                               if (draft) return <><span className="conv-draft-prefix">{t("draftPrefix")}</span>{draft}</>;
                               return preview ? (c.last_message_sender === "user" ? t("youPrefix") : "") + preview : "\u00a0";
                             })()}

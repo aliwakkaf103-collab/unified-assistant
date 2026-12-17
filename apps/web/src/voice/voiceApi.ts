@@ -21,8 +21,9 @@ export function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-export async function transcribeAudio(blob: Blob): Promise<string> {
+export async function transcribeAudio(blob: Blob, maySend = () => true): Promise<string> {
   const audio_base64 = await blobToBase64(blob);
+  if (!maySend()) return "";
   const res = await apiFetch<{ text?: string }>("/chat/transcribe", {
     method: "POST",
     body: JSON.stringify({ mime_type: blob.type || "audio/webm", audio_base64 }),

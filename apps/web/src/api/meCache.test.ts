@@ -46,4 +46,17 @@ describe("B033: GET /me cache", () => {
     await apiFetchMe();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("does not repopulate /me with a response from the session that logged out", async () => {
+    let finishOld!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }));
+    const old = apiFetchMe({ force: true }).catch(() => null);
+    await apiFetch("/auth/logout", { method: "POST" });
+    fetchMock.mockImplementationOnce(async () => jsonResponse({ data: { user: { id: "u2" } } }));
+    await expect(apiFetchMe()).resolves.toMatchObject({ user: { id: "u2" } });
+    finishOld(jsonResponse({ data: { user: { id: "u1" } } }));
+    await old;
+    await expect(apiFetchMe()).resolves.toMatchObject({ user: { id: "u2" } });
+  });
+
 });

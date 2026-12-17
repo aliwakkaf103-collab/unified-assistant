@@ -18,10 +18,12 @@ export function VoiceRecorderButton({
   disabled,
   onText,
   onError,
+  captureOwner,
 }: {
   disabled?: boolean;
   onText: (text: string) => void;
   onError?: (message: string) => void;
+  captureOwner?: () => () => boolean;
 }) {
   const { t, lang } = useI18n();
   const [supported] = useState(() => voiceInputSupported());
@@ -30,13 +32,17 @@ export function VoiceRecorderButton({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const mountedRef = useRef(false);
 
   const stopTracks = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
   }, []);
 
-  useEffect(() => stopTracks, [stopTracks]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; stopTracks(); };
+  }, [stopTracks]);
 
   // Elapsed-time feedback while recording (resets the moment recording stops).
   useEffect(() => {
@@ -76,10 +82,13 @@ export function VoiceRecorderButton({
   }, [phase, cancel]);
 
   const start = useCallback(async () => {
+    const ownsResult = captureOwner?.() ?? (() => true);
+    const current = () => mountedRef.current && ownsResult();
     const mime = pickRecorderMime();
     if (!mime) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!current()) { stream.getTracks().forEach((track) => track.stop()); return; }
       streamRef.current = stream;
       chunksRef.current = [];
       const recorder = new MediaRecorder(stream, { mimeType: mime });
@@ -91,7 +100,7 @@ export function VoiceRecorderButton({
         stopTracks();
         const blob = new Blob(chunksRef.current, { type: mime });
         chunksRef.current = [];
-        if (cancelRequestedRef.current) {
+        if (cancelRequestedRef.current || !current()) {
           cancelRequestedRef.current = false;
           setPhase("idle");
           return;
@@ -102,10 +111,10 @@ export function VoiceRecorderButton({
         }
         setPhase("transcribing");
         try {
-          const text = await transcribeAudio(blob);
-          if (text) onText(text);
+          const text = await transcribeAudio(blob, current);
+          if (text && current()) onText(text);
         } catch (err) {
-          onError?.(friendlyError(err));
+          if (current()) onError?.(friendlyError(err));
         } finally {
           setPhase("idle");
         }
@@ -117,9 +126,9 @@ export function VoiceRecorderButton({
     } catch (err) {
       stopTracks();
       setPhase("idle");
-      onError?.(friendlyError(err));
+      if (current()) onError?.(friendlyError(err));
     }
-  }, [onError, onText, stopTracks]);
+  }, [captureOwner, onError, onText, stopTracks]);
 
   if (!supported) return null;
 

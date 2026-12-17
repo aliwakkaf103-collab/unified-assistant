@@ -36,12 +36,15 @@ describe("B044 memoized helpers", () => {
 });
 
 describe("B049 no data refetch on focus", () => {
-  it("App and ConversationsScreen have no focus/visibility/pageshow listener", () => {
+  it("does not refetch on ordinary focus, visibility or a non-persisted pageshow", () => {
     for (const [f, src] of [["App.tsx", appSrc], ["ConversationsScreen.tsx", convSrc]]) {
-      expect(src, f).not.toMatch(/addEventListener\(\s*["'](focus|visibilitychange|pageshow)["']/);
+      expect(src, f).not.toMatch(/addEventListener\(\s*["'](focus|visibilitychange)["']/);
     }
+    expect(convSrc).not.toMatch(/addEventListener\(\s*["']pageshow["']/);
+    expect(appSrc).toContain('addEventListener("pageshow", onPageShow)');
+    expect(appSrc).toContain("if (event.persisted) void revalidate(false)");
   });
-  it("the only resume-driven request is the throttled build check", () => {
+  it("ordinary resume keeps the throttled build check", () => {
     const src = swSrc;
     expect(src).toContain("MIN_CHECK_GAP_MS = 5000");
     expect(src).toContain('RESUME_CHECK_EVENTS = ["focus", "pageshow", "online", "a30:app-resume"]');
