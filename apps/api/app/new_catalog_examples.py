@@ -90,6 +90,7 @@ EXAMPLES = (
     ('montevideo-cultural-spaces-catalog', 'Montevideo cultural spaces dataset catalog', 'فهرس مساحات مونتيفيديو الثقافية', 'montevideo cultural spaces dataset', 'فهرس مساحات مونتيفيديو الثقافية'),
     ('chile-digital-library-reference', 'Chile digital public library service reference', 'مرجع المكتبة الرقمية العامة في تشيلي', 'chile digital public library reference', 'مرجع المكتبة الرقمية العامة في تشيلي'),
     ('cartagena-museum-network-catalog', 'Cartagena museum network dataset catalog', 'فهرس شبكة متاحف قرطاجنة', 'cartagena museum network dataset', 'فهرس شبكة متاحف قرطاجنة'),
+    ('france-joconde-dataset-catalog', 'France Joconde museums dataset catalog', 'فهرس بيانات متاحف فرنسا جوكوند', 'france joconde museum dataset', 'فهرس بيانات متاحف فرنسا جوكوند'),
     ('finto-yso-libraries-reference', 'Finto libraries subject vocabulary reference', 'مرجع موضوع المكتبات بفنتو', 'finto libraries subject reference', 'مرجع موضوع المكتبات بفنتو'),
 )
 
