@@ -745,3 +745,57 @@ def test_rehearsal_reads_only_with_the_exact_unprivileged_pg_role(pg, monkeypatc
         finally:
             owner.execute(sql.SQL('DROP OWNED BY {}').format(sql.Identifier(role)))
             owner.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
+
+
+def test_marker_seed_works_with_a_nobypass_migration_owner_and_refuses_reuse():
+    from pilot_rehearsal import SYNTHETIC_TENANTS, _verify_read_only_database
+
+    socket = fixture_socket()
+    route = {'host': str(socket), 'port': 55481}
+    name = 'rex_rehearsal_' + uuid4().hex
+    owner = 'rex_rehearsal_owner_fixture_' + uuid4().hex
+    reader = 'rex_rehearsal_reader'
+    seed = (Path(__file__).resolve().parents[2] / 'scripts' / 'rex_prepare_rehearsal_markers.sql').read_text()
+    with psycopg.connect(**route, dbname='postgres', user='postgres', autocommit=True) as ctl:
+        ctl.execute(sql.SQL('CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS').format(sql.Identifier(owner)))
+        try:
+            ctl.execute(sql.SQL('CREATE ROLE {} LOGIN NOINHERIT').format(sql.Identifier(reader)))
+            try:
+                ctl.execute(sql.SQL('CREATE DATABASE {} OWNER {}').format(sql.Identifier(name), sql.Identifier(owner)))
+                try:
+                    with psycopg.connect(**route, dbname=name, user='postgres') as root:
+                        root.execute(sql.SQL('ALTER SCHEMA public OWNER TO {}').format(sql.Identifier(owner)))
+                    with psycopg.connect(**route, dbname=name, user=owner, autocommit=True) as migration_owner:
+                        assert migration_owner.execute('SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user').fetchone() == (False, False)
+                        migration_owner.execute('''
+                            CREATE TABLE tenants (id uuid PRIMARY KEY, slug text NOT NULL, name text NOT NULL);
+                            CREATE TABLE users (id uuid PRIMARY KEY);
+                            CREATE TABLE alembic_version (version_num varchar(32) PRIMARY KEY);
+                            INSERT INTO alembic_version VALUES ('0057_tg_receipt_retention');
+                            CREATE TABLE telegram_pilot_receipts (
+                                tenant_id uuid NOT NULL REFERENCES tenants(id),
+                                receipt_key text NOT NULL, body_digest text NOT NULL,
+                                phase text NOT NULL, archived_at timestamptz,
+                                PRIMARY KEY (tenant_id, receipt_key)
+                            );
+                            ALTER TABLE telegram_pilot_receipts ENABLE ROW LEVEL SECURITY;
+                            ALTER TABLE telegram_pilot_receipts FORCE ROW LEVEL SECURITY;
+                            CREATE POLICY telegram_pilot_tenant ON telegram_pilot_receipts
+                                USING (tenant_id = NULLIF(current_setting('app.tenant_id',true),'')::uuid)
+                                WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id',true),'')::uuid);
+                        ''')
+                        migration_owner.execute(seed)
+                        assert migration_owner.execute('SELECT id::text FROM tenants ORDER BY id').fetchall() == [(t,) for t in SYNTHETIC_TENANTS]
+                        with pytest.raises(psycopg.errors.RaiseException, match='empty freshly migrated database'):
+                            migration_owner.execute(seed)
+                        migration_owner.rollback()
+                        assert migration_owner.execute('SELECT count(*) FROM tenants').fetchone() == (2,)
+                    with psycopg.connect(**route, dbname=name, user=reader) as runtime:
+                        _verify_read_only_database(runtime, name)
+                        assert runtime.execute('SHOW transaction_read_only').fetchone() == ('on',)
+                finally:
+                    ctl.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(sql.Identifier(name)))
+            finally:
+                ctl.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(reader)))
+        finally:
+            ctl.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(owner)))
