@@ -216,18 +216,18 @@ describe("drafts (per-user scoped localStorage)", () => {
     const editor = captureDraftSession();
     const attempted = editor.write("new", "safe saved text")!;
     expect(editor.recordRecovery("p1", { id: "c1", reason: "pending", attempted })).toBe(true);
-    expect(editor.readRecovery("p2")).toBeNull();
-    expect(captureDraftSession().readRecovery("p1")).toEqual({ id: "c1", reason: "pending", attempted });
+    expect(editor.readRecoveries("p2")).toEqual([]);
+    expect(captureDraftSession().readRecoveries("p1")).toEqual([{ id: "c1", reason: "pending", attempted }]);
     expect(editor.recordRecovery("p1", { id: "c1", reason: "cleanupUncertain", attempted })).toBe(true);
     editor.forgetRecovery("p2", "c1");
-    expect(editor.readRecovery("p1")?.reason).toBe("cleanupUncertain");
+    expect(editor.readRecoveries("p1")?.[0]?.reason).toBe("cleanupUncertain");
     editor.forgetRecovery("p1", "c1");
-    expect(editor.readRecovery("p1")).toBeNull();
+    expect(editor.readRecoveries("p1")).toEqual([]);
     expect(editor.read("new")).toBe("safe saved text");
     expect(editor.recordRecovery("p1", { id: "c1", reason: "pending", attempted })).toBe(true);
     setDraftScope("user-b");
-    expect(editor.readRecovery("p1")).toBeNull();
-    expect(captureDraftSession().readRecovery("p1")).toBeNull();
+    expect(editor.readRecoveries("p1")).toBeNull();
+    expect(captureDraftSession().readRecoveries("p1")).toEqual([]);
   });
 
   it("will not read, write or hide through a delayed callback from an old login", () => {

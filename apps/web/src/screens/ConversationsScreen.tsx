@@ -19,7 +19,7 @@ import { TtsPlayButton } from "../voice/TtsPlayButton";
 import { FEATURE_SOON } from "../featureAvailability";
 import { localizeDigits, relativeTime } from "./CoreScreens";
 import type { TranslationKey } from "../i18n/translations";
-import { captureDraftSession, sameDraft, type DraftRecovery, type DraftSnapshot } from "../drafts";
+import { captureDraftSession, orderDraftRecoveries, sameDraft, type DraftRecovery, type DraftSnapshot } from "../drafts";
 import { AttachButton } from "../attachments/AttachButton";
 import { AttachmentChips } from "../attachments/AttachmentChips";
 import { IconSearch } from "../components/icons";
@@ -477,28 +477,63 @@ export function ConversationsScreen({
   const [fullTimeMsgs, setFullTimeMsgs] = useState<Set<string>>(new Set());
   type FailedSend = { text: string; attachments: Record<string, unknown>[] };
   const [failedSends, setFailedSends] = useState<Record<string, FailedSend>>({});
-  const [unsentCreatedChats, setUnsentCreatedChats] = useState<Record<string, DraftRecovery>>({});
+  const [storedRecoveries, setStoredRecoveries] = useState<Record<string, DraftRecovery[]>>({});
+  const [localRecoveries, setLocalRecoveries] = useState<Record<string, DraftRecovery[]>>({});
+  const [selectedRecoveries, setSelectedRecoveries] = useState<Record<string, string>>({});
+  const [dismissedRecoveries, setDismissedRecoveries] = useState<Record<string, string[]>>({});
+  const [recoveryError, setRecoveryError] = useState<{ id: string; message: string } | null>(null);
+  const [draftRecovery, setDraftRecovery] = useState<{ project: string; id: string; source: string | null; destination: string | null; savedAttempt: string | null } | null>(null);
+  const allRecoveryOptions = [...new Map([
+    ...(storedRecoveries[projectId] || []), ...(localRecoveries[projectId] || []),
+  ].map((recovery) => [recovery.id, recovery])).values()].sort(orderDraftRecoveries);
+  const hiddenRecoveryIds = dismissedRecoveries[projectId] || [];
+  const recoveryOptions = allRecoveryOptions.filter((recovery) => !hiddenRecoveryIds.includes(recovery.id));
+  const hasDismissedRecovery = recoveryOptions.length < allRecoveryOptions.length;
+  const emptyCreated = recoveryOptions.find((recovery) => recovery.id === selectedRecoveries[projectId]) ?? recoveryOptions[0];
+  const attemptPosition = (id: string) => allRecoveryOptions.findIndex((recovery) => recovery.id === id) + 1;
+
+  function refreshRecoveries(project: string) {
+    const records = draftSession.readRecoveries(project);
+    if (records) setStoredRecoveries((old) => !records.length && !old[project]?.length ? old : { ...old, [project]: records });
+  }
   useEffect(() => {
     if (!projectId) return;
-    const recovered = draftSession.readRecovery(projectId);
-    if (recovered) setUnsentCreatedChats((old) => old[projectId] ? old : { ...old, [projectId]: recovered });
+    refreshRecoveries(projectId);
+    const update = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && draftSession.isRecoveryChange(projectId, event.key)) refreshRecoveries(projectId);
+    };
+    window.addEventListener("storage", update);
+    return () => window.removeEventListener("storage", update);
+    // The draft session is fixed for this mounted editor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftSession, projectId]);
-  const emptyCreated = unsentCreatedChats[projectId];
-  const [draftRecovery, setDraftRecovery] = useState<{ project: string; id: string; source: string | null; destination: string | null } | null>(null);
+  function removeLocalRecovery(project: string, id: string) {
+    setLocalRecoveries((old) => ({ ...old, [project]: (old[project] || []).filter((recovery) => recovery.id !== id) }));
+  }
   function dismissEmptyCreated(project: string, id: string) {
-    draftSession.forgetRecovery(project, id);
-    setUnsentCreatedChats((old) => {
-      if (old[project]?.id !== id) return old;
-      const next = { ...old };
-      delete next[project];
-      return next;
-    });
+    // Dismiss the current UI notice only; the unresolved record and both draft
+    // slots stay untouched. A reload or the explicit review button can show it.
+    setDismissedRecoveries((old) => ({ ...old, [project]: [...(old[project] || []), id] }));
+    openSeqRef.current += 1;
+    setDraftRecovery(null);
+    setRecoveryError((old) => old?.id === id ? null : old);
+    refreshRecoveries(project);
   }
   function showEmptyCreated(project: string, id: string, reason: DraftRecovery["reason"], attempted: DraftSnapshot) {
     if (!mounted.current || !draftSession.isCurrent() || !/^[A-Za-z0-9-]+$/.test(id) || id === "new") return;
     const recovery = { id, reason, attempted };
-    draftSession.recordRecovery(project, recovery);
-    setUnsentCreatedChats((old) => ({ ...old, [project]: recovery }));
+    // A live tab can still report a failure it directly observed, even if a
+    // write failed. A later mount uses only persisted evidence and may know less.
+    const persisted = draftSession.recordRecovery(project, recovery);
+    if (persisted) {
+      removeLocalRecovery(project, id);
+      setStoredRecoveries((old) => ({ ...old, [project]: [...(old[project] || []).filter((r) => r.id !== id), recovery] }));
+    } else {
+      setLocalRecoveries((old) => ({ ...old, [project]: [...(old[project] || []).filter((r) => r.id !== id), recovery] }));
+    }
+    setSelectedRecoveries((old) => ({ ...old, [project]: id }));
+    setDismissedRecoveries((old) => ({ ...old, [project]: (old[project] || []).filter((entry) => entry !== id) }));
+    refreshRecoveries(project);
     void onReload().catch(() => {});
   }
   const failedKey = (project: string, id: string) => JSON.stringify([project, id]);
@@ -664,7 +699,10 @@ export function ConversationsScreen({
       setError(t("checkUnsentDraftCopies"));
       return;
     }
-    if (sent && origin.temporaryDraft) draftSession.forgetRecovery(origin.project, origin.id);
+    if (sent && origin.temporaryDraft) {
+      if (draftSession.forgetRecovery(origin.project, origin.id)) removeLocalRecovery(origin.project, origin.id);
+      refreshRecoveries(origin.project);
+    }
     updateComposer(latest.text, false);
     if (latest.text) setError(t("checkLatestDraftBeforeSending"));
     setDraftsVersion((v) => v + 1);
@@ -1404,7 +1442,7 @@ export function ConversationsScreen({
     };
     const refuseIfUnsafe = () => {
       if (nothingLost()) return false;
-      setError(t("keepUnsentBeforeOpening"));
+      setRecoveryError({ id, message: t("keepUnsentBeforeOpening") });
       return true;
     };
     if (refuseIfUnsafe()) return;
@@ -1415,16 +1453,16 @@ export function ConversationsScreen({
       if (seq !== openSeqRef.current || !mounted.current || !draftSession.isCurrent() || projectRef.current !== origin.project ||
           draftConvRef.current !== origin.id || editorEpoch.current !== origin.generation) return;
       if (editorRevision.current !== origin.revision || refuseIfUnsafe()) {
-        setError(t("keepUnsentBeforeOpening"));
+        setRecoveryError({ id, message: t("keepUnsentBeforeOpening") });
         return;
       }
       const destination = draftSession.snapshot(id);
       if (!destination || (recovery.reason !== "pending" && origin.id === "new" && !contentRef.current && draftSession.recoverExact("new", attempted) &&
           !sameDraft(destination, attempted))) {
-        setError(t("checkUnconfirmedDestination"));
+        setRecoveryError({ id, message: t("checkUnconfirmedDestination") });
         return;
       }
-      setError(null);
+      setRecoveryError(null);
       forceScrollRef.current = true;
       swapDraft(id, destination);
       setSelectedId(id);
@@ -1438,7 +1476,7 @@ export function ConversationsScreen({
       focusComposer();
     } catch (err) {
       if (seq === openSeqRef.current && mounted.current && draftSession.isCurrent() && projectRef.current === origin.project)
-        setError(friendlyError(err));
+        setRecoveryError({ id, message: friendlyError(err) });
     } finally {
       openingEmptyCreated.current = false;
     }
@@ -1452,7 +1490,18 @@ export function ConversationsScreen({
     if (visibleDraftRecovery) { setDraftRecovery(null); return; }
     const source = draftSession.snapshot("new")?.text || draftSession.recoverExact("new", emptyCreated.attempted)?.text || null;
     const destination = draftSession.snapshot(emptyCreated.id)?.text || draftSession.recoverExact(emptyCreated.id, emptyCreated.attempted)?.text || null;
-    setDraftRecovery({ project: projectId, id: emptyCreated.id, source, destination });
+    const storedAttempt = draftSession.readRecoveries(projectId)?.find((recovery) =>
+      recovery.id === emptyCreated.id && sameDraft(recovery.attempted, emptyCreated.attempted));
+    const savedAttempt = storedAttempt?.attempted.text || null;
+    setDraftRecovery({ project: projectId, id: emptyCreated.id, source, destination,
+      savedAttempt: savedAttempt !== source && savedAttempt !== destination ? savedAttempt : null });
+  }
+
+  function restoreDismissedRecoveries() {
+    setDismissedRecoveries((old) => ({ ...old, [projectId]: [] }));
+    setDraftRecovery(null);
+    setRecoveryError(null);
+    refreshRecoveries(projectId);
   }
 
   const banner = (
@@ -1461,23 +1510,46 @@ export function ConversationsScreen({
         <div role="status" aria-live="polite">
           <strong>{t(emptyCreated.reason === "pending" ? "newChatSendUnconfirmed" : "emptyChatCreatedUnsent")}</strong>
           {emptyCreated.reason === "destinationUncertain" && <p>{t("checkUnconfirmedDestination")}</p>}
-          {(emptyCreated.reason === "cleanupUncertain" || emptyCreated.reason === "pending") && <p>{t("checkUnsentDraftCopies")}</p>}
+          {emptyCreated.reason === "cleanupUncertain" && <p>{t("checkUnsentDraftCopies")}</p>}
+          {emptyCreated.reason === "pending" && <p>{t("draftRecoveryNoDeliveryDetails")}</p>}
         </div>
+        {recoveryOptions.length === 1 && allRecoveryOptions.length > 1 && <p>{t("draftRecoveryAttemptPosition")
+          .replace("{n}", String(attemptPosition(emptyCreated.id))).replace("{total}", String(allRecoveryOptions.length))}</p>}
+        {recoveryOptions.length > 1 && <ul className="draft-recovery-options" aria-label={t("draftRecoveryAttempts")}>
+          {recoveryOptions.map((option) => <li key={option.id}>
+            <Button variant="secondary" aria-pressed={emptyCreated.id === option.id} onClick={() => {
+              openSeqRef.current += 1;
+              setDraftRecovery(null);
+              setRecoveryError(null);
+              setSelectedRecoveries((old) => ({ ...old, [projectId]: option.id }));
+            }}>
+              <strong>{t("draftRecoveryAttempt").replace("{n}", String(attemptPosition(option.id)))}</strong>
+              <span>{t(option.reason === "pending" ? "draftDeliveryUnverified" : "draftDeliveryNotSent")}</span>
+            </Button>
+          </li>)}
+        </ul>}
         <div className="draft-recovery-actions">
           <Button variant="secondary" onClick={() => { void openEmptyCreated(emptyCreated); }}>{t(emptyCreated.reason === "pending" ? "openRecoveryChat" : "openEmptyChat")}</Button>
-          {(emptyCreated.reason === "cleanupUncertain" || emptyCreated.reason === "pending") &&
-            <Button variant="secondary" aria-expanded={Boolean(visibleDraftRecovery)} onClick={reviewSavedDraftCopies}>{t("reviewDraftCopies")}</Button>}
+          <Button variant="secondary" aria-expanded={Boolean(visibleDraftRecovery)} onClick={reviewSavedDraftCopies}>{t("reviewDraftCopies")}</Button>
           <Button variant="secondary" aria-label={t("dismissBanner")} onClick={() => dismissEmptyCreated(projectId, emptyCreated.id)}>×</Button>
         </div>
-        {error && <p role="alert" className="draft-recovery-alert">{error}</p>}
-        {visibleDraftRecovery && <section aria-label={t("reviewDraftCopies")} className="draft-copy-review">
+        {recoveryError?.id === emptyCreated.id && <p role="alert" className="draft-recovery-alert">{recoveryError.message}</p>}
+        {visibleDraftRecovery && <section aria-label={t("reviewDraftCopies")} tabIndex={0} className="draft-copy-review">
+          {visibleDraftRecovery.savedAttempt && <>
+            <strong>{t("draftSavedAtAttempt")}</strong>
+            <p dir="auto">{visibleDraftRecovery.savedAttempt}</p>
+          </>}
           <strong>{t("originalSavedDraftCopy")}</strong>
           <p dir="auto">{visibleDraftRecovery.source ?? t("unverifiedDraftCopy")}</p>
           <strong>{t("newChatSavedDraftCopy")}</strong>
           <p dir="auto">{visibleDraftRecovery.destination ?? t("unverifiedDraftCopy")}</p>
         </section>}
+        {hasDismissedRecovery && <div className="draft-recovery-actions">
+          <Button variant="secondary" onClick={restoreDismissedRecoveries}>{t("reviewDismissedDraftNotices")}</Button>
+        </div>}
       </div>}
-      {!emptyCreated && error && <StateBanner tone="error" message={error} onDismiss={() => setError(null)} dismissLabel={t("dismissBanner")} />}
+      {!emptyCreated && hasDismissedRecovery && <Button variant="secondary" onClick={restoreDismissedRecoveries}>{t("reviewDismissedDraftNotices")}</Button>}
+      {error && <StateBanner tone="error" message={error} onDismiss={() => setError(null)} dismissLabel={t("dismissBanner")} />}
       {!projectId && <StateBanner tone="info" message={t("selectProjectFirst")} />}
     </>
   );

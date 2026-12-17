@@ -63,6 +63,10 @@ function compare(a: DraftSnapshot, b: DraftSnapshot): number {
   return a.tick - b.tick || (a.writer < b.writer ? -1 : a.writer > b.writer ? 1 : 0);
 }
 
+export function orderDraftRecoveries(a: DraftRecovery, b: DraftRecovery): number {
+  return compare(b.attempted, a.attempted) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 export function sameDraft(a: DraftSnapshot | null, b: DraftSnapshot | null): boolean {
   return a !== null && b !== null && a.tick === b.tick && a.writer === b.writer && a.text === b.text;
 }
@@ -174,10 +178,14 @@ export function captureDraftSession() {
       const k = recoveryKey(project, recovery.id);
       return Boolean(k) && storeVerified(k, recovery);
     },
-    readRecovery: (project: string): DraftRecovery | null => {
+    isRecoveryChange: (project: string, changedKey: string | null) => {
+      const prefix = recoveryPrefix(project);
+      return Boolean(prefix) && (changedKey === null || changedKey.startsWith(prefix));
+    },
+    readRecoveries: (project: string): DraftRecovery[] | null => {
       const prefix = recoveryPrefix(project);
       if (!prefix) return null;
-      let latest: DraftRecovery | null = null;
+      const records: DraftRecovery[] = [];
       try {
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
@@ -188,16 +196,19 @@ export function captureDraftSession() {
           try { value = JSON.parse(raw); } catch { continue; }
           if (!value || typeof value.id !== "string" || recoveryKey(project, value.id) !== k ||
               !value.reason || !recoveryReasons.has(value.reason) || !snapshotValue(value.attempted)) continue;
-          const recovery = value as DraftRecovery;
-          if (!latest || compare(latest.attempted, recovery.attempted) <= 0) latest = recovery;
+          records.push(value as DraftRecovery);
         }
-      } catch { /* keep any already verified pointer */ }
-      return latest;
+        return records.sort(orderDraftRecoveries);
+      } catch { return null; }
     },
-    forgetRecovery: (project: string, id: string) => {
+    forgetRecovery: (project: string, id: string): boolean => {
       const k = recoveryKey(project, id);
-      if (!k) return;
-      try { localStorage.removeItem(k); } catch { /* leave the pointer; never remove the drafts */ }
+      if (!k) return false;
+      try {
+        if (localStorage.getItem(k) === null) return true;
+        localStorage.removeItem(k);
+        return localStorage.getItem(k) === null;
+      } catch { return false; }
     },
     write: (id: string | null | undefined, text: string): DraftSnapshot | null => {
       const base = key(id);

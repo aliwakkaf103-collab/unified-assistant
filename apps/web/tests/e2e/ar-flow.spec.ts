@@ -39,7 +39,9 @@ test.describe("signed-in Arabic flow (mocked API)", () => {
   test("first message creates a conversation and shows the reply", async ({ page }) => {
     const state = newMockState();
     await openAuthed(page, state);
-    await page.getByRole("button", { name: "المحادثات" }).first().click();
+    // First load already opens the new chat. Clicking its active navigation
+    // button takes focus from the composer without opening a different screen.
+    await expect(page.getByRole("combobox", { name: "المشروع النشط" })).toHaveValue("p1");
     const box = page.getByLabel("اكتب رسالتك هنا...");
     await expect(box).toBeFocused(); // fine pointer: composer autofocus still works
     await box.fill("مرحبا");

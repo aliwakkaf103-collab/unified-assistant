@@ -802,7 +802,7 @@ test("an interrupted attempt restores uncertainty and cannot implicitly resend",
   let posted = 0, reads = 0;
   await page.route("**/api/v1/conversations/unknown-delivery/messages?*", (route) => {
     reads++;
-    return route.fulfill({ json: { data: { items: [], prev_cursor: null } } });
+    return route.fulfill({ json: { data: { items: a.state.messages, prev_cursor: null } } });
   });
   await page.route("**/api/v1/conversations", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -812,6 +812,8 @@ test("an interrupted attempt restores uncertainty and cannot implicitly resend",
   await page.route("**/api/v1/conversations/unknown-delivery/messages", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     posted++;
+    a.state.messages.push({ id: "accepted-before-response", content: "Delivery was still pending when the fixture reloaded",
+      sender_type: "user", created_at: "2026-12-17T10:00:00Z" });
     dispatched.open();
     await finish.wait;
     await route.abort().catch(() => {});
@@ -829,6 +831,146 @@ test("an interrupted attempt restores uncertainty and cannot implicitly resend",
   await page.getByRole("button", { name: "Open chat", exact: true }).click();
   await expect.poll(() => reads).toBe(1);
   await expect(page.getByRole("button", { name: "Back" }).getByText("Pending fixture chat", { exact: true })).toBeVisible();
+  await expect(page.getByRole("log").getByText("Delivery was still pending when the fixture reloaded", { exact: true })).toHaveCount(1);
   await expect(page.getByText("A new chat was created, but we could not verify whether the message was sent.", { exact: true })).toBeVisible();
   expect(posted).toBe(1);
 });
+
+
+for (const haveLocks of [true, false]) {
+  test(`two unknown outcomes stay recoverable after reload and dismissal (${haveLocks ? "with" : "without"} Web Locks)`, async ({ page }) => {
+    const a = await openSyntheticChats(page);
+    let created = 0, posted = 0, expired = false;
+    if (haveLocks) await page.route("**/api/v1/me", (route) => expired
+      ? route.fulfill({ status: 401, json: { error: { code: "UNAUTHENTICATED" } } }) : route.fallback());
+    await page.addInitScript((enableLocks) => {
+      if (!enableLocks) Object.defineProperty(navigator, "locks", { value: undefined });
+      const save = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (/^a30_conv_draft_u_u1_queue-target-[12]\|draft\|/.test(key)) throw new Error("Fixture target write failure");
+        if (key.startsWith("a30_conv_draft_u_u1_new|recovery|p1|queue-target-") && JSON.parse(value).reason !== "pending") {
+          throw new Error("Fixture could not save exact failure reason");
+        }
+        save.call(this, key, value);
+      };
+    }, haveLocks);
+    await page.route("**/api/v1/conversations", (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      return route.fulfill({ status: 201, json: { data: { id: `queue-target-${++created}` } } });
+    });
+    await page.route("**/api/v1/conversations/queue-target-*/messages", (route) => {
+      if (route.request().method() === "POST") posted++;
+      return route.fallback();
+    });
+    const savedAttempts = () => page.evaluate(() => Object.keys(localStorage).filter((key) =>
+      key.startsWith("a30_conv_draft_u_u1_new|recovery|p1|queue-target-")).sort().map((key) => localStorage.getItem(key)!));
+    await a.start();
+    expect(await page.evaluate(() => Boolean(navigator.locks))).toBe(haveLocks);
+    await a.composer.fill("First independent attempt");
+    await a.send();
+    const definite = page.getByText("An empty chat was created, but no message was sent.", { exact: true });
+    const unknown = page.getByText("A new chat was created, but we could not verify whether the message was sent.", { exact: true });
+    await expect(definite).toBeVisible();
+    await a.composer.fill("Second independent attempt");
+    await a.send();
+    await expect.poll(async () => (await savedAttempts()).length).toBe(2);
+    const before = await savedAttempts();
+    expect(before.map((raw) => { const r = JSON.parse(raw); return [r.id, r.reason, r.attempted.text]; })).toEqual([
+      ["queue-target-1", "pending", "First independent attempt"], ["queue-target-2", "pending", "Second independent attempt"],
+    ]);
+    await page.reload();
+    await expect(unknown).toBeVisible();
+    await expect(definite).toHaveCount(0);
+    const queue = page.getByRole("list", { name: "Chat attempts to review" });
+    const earlier = queue.getByRole("button", { name: "Attempt 2 Delivery unverified", exact: true });
+    const newer = queue.getByRole("button", { name: "Attempt 1 Delivery unverified", exact: true });
+    await expect(earlier).toBeVisible();
+    await expect(newer).toBeVisible();
+    await expect(page.getByText("Delivery details are unavailable. Check the saved copies and chat before retrying.", { exact: true })).toBeVisible();
+    await earlier.click();
+    await expect(earlier).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Review saved copies" }).click();
+    const recovery = page.getByRole("region", { name: "Review saved copies" });
+    await expect(recovery.getByText("Text saved for this attempt", { exact: true })).toBeVisible();
+    await expect(recovery.getByText("First independent attempt", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Dismiss alert" }).click();
+    await expect(unknown).toBeVisible();
+    await expect(earlier).toHaveCount(0);
+    await expect(page.getByText("Attempt 1 of 2", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Review saved copies" }).click();
+    await expect(recovery.getByText("Second independent attempt", { exact: true })).toBeVisible();
+    await expect(recovery.getByText("First independent attempt", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Dismiss alert" }).click();
+    await expect(unknown).toHaveCount(0);
+    await page.getByRole("button", { name: "Review dismissed draft notices" }).click();
+    await expect(unknown).toBeVisible();
+    await expect(earlier).toBeVisible();
+    await expect(newer).toBeVisible();
+    expect(await savedAttempts()).toEqual(before);
+    if (haveLocks) {
+      expired = true;
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("a30:session-expired")));
+      await expect(page.locator(".login-card")).toBeVisible();
+      await expect(unknown).toHaveCount(0);
+      await expect(earlier).toHaveCount(0);
+      expired = false;
+      await page.getByLabel(/email/i).first().fill("qa@example.test");
+      await page.locator('input[type="password"]').first().fill("synthetic-password-only");
+      await page.locator('form button[type="submit"], form .btn-primary').first().click();
+      await expect(unknown).toBeVisible();
+      await expect(earlier).toBeVisible();
+      await expect(newer).toBeVisible();
+      expect(await savedAttempts()).toEqual(before);
+    }
+    expect(created).toBe(2);
+    expect(posted).toBe(0);
+    expect(await persistedDraft(page, "u1", "new")).toBe("Second independent attempt");
+    expect(await persistedDraft(page, "u1", "queue-target-1")).toBeNull();
+    expect(await persistedDraft(page, "u1", "queue-target-2")).toBeNull();
+  });
+}
+
+
+for (const interruption of ["local edit", "other tab edit", "attachment"] as const) {
+  test(`opening a recovery chat pauses on ${interruption} after read starts`, async ({ page, context }) => {
+    const a = await openSyntheticChats(page);
+    const second = interruption === "other tab edit" ? await openSyntheticChats(await context.newPage()) : null;
+    const opening = barrier(), finish = barrier();
+    let posted = 0;
+    await page.addInitScript(() => {
+      const save = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("a30_conv_draft_u_u1_load-hold|draft|")) throw new Error("Fixture destination write failed");
+        save.call(this, key, value);
+      };
+    });
+    await page.route("**/api/v1/documents/upload", (route) => route.fulfill({ json: { data: { document_id: "hold-original", status: "ready" } } }));
+    await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
+      ? route.fulfill({ status: 201, json: { data: { id: "load-hold" } } }) : route.fallback());
+    await page.route("**/api/v1/conversations/load-hold/messages*", async (route) => {
+      if (route.request().method() === "POST") { posted++; return route.fallback(); }
+      opening.open();
+      await finish.wait;
+      return route.fulfill({ json: { data: { items: [], prev_cursor: null } } });
+    });
+    await a.start();
+    if (second) await second.start();
+    await a.composer.fill("Attempted draft stays recoverable");
+    await a.send();
+    const open = page.getByRole("button", { name: "Open empty chat" });
+    await expect(open).toBeVisible();
+    await open.click();
+    await opening.wait;
+    if (interruption === "local edit") await a.composer.fill("Latest edit while loading");
+    else if (second) await second.composer.fill("Latest edit in the second tab while loading");
+    else await page.locator(".conv-composer input[type=file]").setInputFiles({ name: "during-load.txt", mimeType: "text/plain", buffer: Buffer.from("inert fixture") });
+    finish.open();
+    await expect(page.getByText("Keep your unsent text and files here before opening the empty chat.", { exact: true })).toBeVisible();
+    await expect(open).toBeVisible();
+    if (interruption === "attachment") await expect(page.getByText("during-load.txt", { exact: true })).toBeVisible();
+    const localText = interruption === "local edit" ? "Latest edit while loading" : "Attempted draft stays recoverable";
+    await expect(a.composer).toHaveValue(localText);
+    expect(await persistedDraft(page, "u1", "new")).toBe(second ? "Latest edit in the second tab while loading" : localText);
+    expect(posted).toBe(0);
+  });
+}
