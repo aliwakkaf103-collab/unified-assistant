@@ -1135,61 +1135,178 @@ test("an open second tab sees the new recovery notice without reload and dismiss
   expect(posted).toBe(0);
 });
 
-test("a later copy-review read refusal warns without hiding the previously verified attempt", async ({ page }) => {
-  const a = await openSyntheticChats(page);
-  let created = 0, posted = 0;
-  await page.addInitScript(() => {
-    const read = Storage.prototype.getItem, save = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (key, value) {
-      if (/^a30_conv_draft_u_u1_scan-review-[12]\|draft\|/.test(key)) throw new Error("Fixture destination write failed");
-      if (key.startsWith("a30_conv_draft_u_u1_new|recovery|p1|scan-review-") && JSON.parse(value).reason !== "pending") {
-        throw new Error("Fixture status update failed");
-      }
-      save.call(this, key, value);
-    };
-    Storage.prototype.getItem = function (key) {
-      if (key === "a30_conv_draft_u_u1_new|recovery|p1|scan-review-1" && sessionStorage.getItem("blocked-scan-review")) {
-        throw new Error("Fixture selected attempt is temporarily unreadable");
-      }
-      return read.call(this, key);
-    };
+for (const background of [false, true]) {
+  test(`a later copy-review read refusal stays explicit ${background ? "and recovers on a background scan" : "until manual retry"}`, async ({ page, context }) => {
+    const a = await openSyntheticChats(page);
+    let created = 0, posted = 0;
+    const restoredText = "Older text exists only in its saved attempt record";
+    const scanWarning = "We couldn't check all saved chat attempts. If a previous send was interrupted, check the chat before trying again.";
+    await page.addInitScript(() => {
+      const read = Storage.prototype.getItem, save = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (/^a30_conv_draft_u_u1_scan-review-[12]\|draft\|/.test(key)) throw new Error("Fixture destination write failed");
+        if (key.startsWith("a30_conv_draft_u_u1_new|recovery|p1|scan-review-") && JSON.parse(value).reason !== "pending") {
+          throw new Error("Fixture status update failed");
+        }
+        save.call(this, key, value);
+      };
+      Storage.prototype.getItem = function (key) {
+        if (key === "a30_conv_draft_u_u1_new|recovery|p1|scan-review-1" && sessionStorage.getItem("blocked-scan-review")) {
+          throw new Error("Fixture selected attempt is temporarily unreadable");
+        }
+        return read.call(this, key);
+      };
+    });
+    await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
+      ? route.fulfill({ status: 201, json: { data: { id: `scan-review-${++created}` } } }) : route.fallback());
+    await page.route("**/api/v1/conversations/scan-review-*/messages*", (route) => {
+      if (route.request().method() === "POST") posted++;
+      return route.fallback();
+    });
+    const stored = () => page.evaluate(() => Object.keys(localStorage).filter((key) =>
+      /^a30_conv_draft_u_u1_new\|recovery\|p1\|scan-review-[12]$/.test(key)).sort().map((key) => localStorage.getItem(key)));
+    await a.start();
+    await a.composer.fill(restoredText);
+    await a.send();
+    await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toBeVisible();
+    await a.composer.fill("Latest readable original and second attempt");
+    await a.send();
+    await expect.poll(async () => (await stored()).length).toBe(2);
+    const before = await stored();
+    await page.reload();
+    const attempts = page.getByRole("list", { name: "Chat attempts to review" });
+    const older = attempts.getByRole("button", { name: "Attempt 2 Delivery unverified", exact: true });
+    const newer = attempts.getByRole("button", { name: "Attempt 1 Delivery unverified", exact: true });
+    await expect(older).toBeVisible();
+    await expect(newer).toBeVisible();
+    await older.click();
+    await page.evaluate(() => sessionStorage.setItem("blocked-scan-review", "1"));
+    await page.getByRole("button", { name: "Review saved copies" }).click();
+    const warning = page.getByText(scanWarning, { exact: true });
+    const retry = page.getByRole("button", { name: "Check saved attempts" });
+    const copies = page.getByRole("region", { name: "Review saved copies" });
+    await expect(warning).toBeVisible();
+    await expect(retry).toBeVisible();
+    await expect(older).toHaveAttribute("aria-pressed", "true");
+    await expect(newer).toBeVisible();
+    await expect(copies.getByText("Older text exists only in its saved attempt record", { exact: true })).toHaveCount(0);
+    await expect(copies.getByText("Latest readable original and second attempt", { exact: true })).toBeVisible();
+    await page.evaluate(() => sessionStorage.removeItem("blocked-scan-review"));
+    if (background) {
+      const peer = await context.newPage();
+      const peerChat = await openSyntheticChats(peer);
+      await peer.route("**/api/v1/conversations/*/messages*", (route) => {
+        if (route.request().method() === "POST") posted++;
+        return route.fallback();
+      });
+      await peerChat.start();
+      await expect(peer.getByRole("combobox", { name: "Active Project" })).toHaveValue("p1");
+      await page.evaluate(({ warningText, savedText }) => {
+        const state = { writes: 0, deletes: 0, clearedTooEarly: false, scansWithText: 0 };
+        const instrumented = window as typeof window & { fixtureRecoveryRender?: typeof state };
+        instrumented.fixtureRecoveryRender = state;
+        const write = Storage.prototype.setItem, remove = Storage.prototype.removeItem, clear = Storage.prototype.clear;
+        Storage.prototype.setItem = function (key, value) {
+          if (this === localStorage) state.writes++;
+          write.call(this, key, value);
+        };
+        Storage.prototype.removeItem = function (key) {
+          if (this === localStorage) state.deletes++;
+          remove.call(this, key);
+        };
+        Storage.prototype.clear = function () {
+          if (this === localStorage) state.deletes++;
+          clear.call(this);
+        };
+        const observer = new MutationObserver(() => {
+          const hasWarning = document.querySelector("main")?.textContent?.includes(warningText);
+          const hasRetry = Array.from(document.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Check saved attempts");
+          const hasCopy = Array.from(document.querySelectorAll(".draft-copy-review p")).some((p) => p.textContent === savedText);
+          if ((!hasWarning || !hasRetry) && !hasCopy) state.clearedTooEarly = true;
+          if (hasCopy) state.scansWithText++;
+        });
+        observer.observe(document.querySelector("main")!, { childList: true, subtree: true, characterData: true });
+      }, { warningText: scanWarning, savedText: restoredText });
+      await peer.evaluate(() => {
+        const prefix = "a30_conv_draft_u_u1_new|recovery|p1|";
+        const previous = localStorage.getItem(`${prefix}scan-review-2`);
+        if (!previous) throw new Error("Missing second synthetic attempt");
+        localStorage.setItem(`${prefix}scan-review-background`, JSON.stringify({ ...JSON.parse(previous), id: "scan-review-background", reason: "sourceChanged" }));
+      });
+      await expect(attempts.locator('[data-recovery-attempt="scan-review-background"]')).toBeVisible();
+      await expect(copies.getByText(restoredText, { exact: true })).toBeVisible();
+      await expect(warning).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+      await expect(attempts.locator('[data-recovery-attempt="scan-review-1"]')).toHaveAttribute("aria-pressed", "true");
+      const metrics = await page.evaluate(() => (window as typeof window & {
+        fixtureRecoveryRender?: { writes: number; deletes: number; clearedTooEarly: boolean; scansWithText: number };
+      }).fixtureRecoveryRender);
+      expect(metrics).toMatchObject({ writes: 0, deletes: 0, clearedTooEarly: false });
+      expect(metrics!.scansWithText).toBeGreaterThan(0);
+    } else {
+      await retry.click();
+      await expect(warning).toHaveCount(0);
+      await expect(copies.getByText(restoredText, { exact: true })).toBeVisible();
+    }
+    expect(await stored()).toEqual(before);
+    expect(posted).toBe(0);
   });
-  await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
-    ? route.fulfill({ status: 201, json: { data: { id: `scan-review-${++created}` } } }) : route.fallback());
-  await page.route("**/api/v1/conversations/scan-review-*/messages*", (route) => {
-    if (route.request().method() === "POST") posted++;
+}
+
+test("a queued draft move acquires the real same-origin lock before a later waiter", async ({ page, context }) => {
+  const sendingPage = await context.newPage();
+  const owner = await openSyntheticChats(page), sending = await openSyntheticChats(sendingPage);
+  const allowResponse = barrier(), requestStarted = barrier();
+  let posts = 0;
+  const lockName = "a30-draft-move:u1";
+  const target = "native-lock-queue-target";
+  const text = "Draft moved only when its native lock was granted";
+  await sendingPage.route("**/api/v1/conversations", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sending.state.conversations.push({ ...sending.state.conversations[0]!, id: target, title: "Native lock queue chat" });
+    return route.fulfill({ status: 201, json: { data: { id: target } } });
+  });
+  await sendingPage.route("**/api/v1/conversations/native-lock-queue-target/messages*", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts++;
+    requestStarted.open();
+    await allowResponse.wait;
     return route.fallback();
   });
-  const stored = () => page.evaluate(() => Object.keys(localStorage).filter((key) =>
-    key.startsWith("a30_conv_draft_u_u1_new|recovery|p1|scan-review-")).sort().map((key) => localStorage.getItem(key)));
-  await a.start();
-  await a.composer.fill("Older text exists only in its saved attempt record");
-  await a.send();
-  await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toBeVisible();
-  await a.composer.fill("Latest readable original and second attempt");
-  await a.send();
-  await expect.poll(async () => (await stored()).length).toBe(2);
-  const before = await stored();
-  await page.reload();
-  const attempts = page.getByRole("list", { name: "Chat attempts to review" });
-  const older = attempts.getByRole("button", { name: "Attempt 2 Delivery unverified", exact: true });
-  const newer = attempts.getByRole("button", { name: "Attempt 1 Delivery unverified", exact: true });
-  await expect(older).toBeVisible();
-  await expect(newer).toBeVisible();
-  await older.click();
-  await page.evaluate(() => sessionStorage.setItem("blocked-scan-review", "1"));
-  await page.getByRole("button", { name: "Review saved copies" }).click();
-  const warning = page.getByText("We couldn't check all saved chat attempts. If a previous send was interrupted, check the chat before trying again.", { exact: true });
-  const copies = page.getByRole("region", { name: "Review saved copies" });
-  await expect(warning).toBeVisible();
-  await expect(older).toHaveAttribute("aria-pressed", "true");
-  await expect(newer).toBeVisible();
-  await expect(copies.getByText("Older text exists only in its saved attempt record", { exact: true })).toHaveCount(0);
-  await expect(copies.getByText("Latest readable original and second attempt", { exact: true })).toBeVisible();
-  await page.evaluate(() => sessionStorage.removeItem("blocked-scan-review"));
-  await page.getByRole("button", { name: "Check saved attempts" }).click();
-  await expect(warning).toHaveCount(0);
-  await expect(copies.getByText("Older text exists only in its saved attempt record", { exact: true })).toBeVisible();
-  expect(await stored()).toEqual(before);
-  expect(posted).toBe(0);
+  await owner.start();
+  await sending.start();
+  await expect(page.getByRole("combobox", { name: "Active Project" })).toHaveValue("p1");
+  await expect(sendingPage.getByRole("combobox", { name: "Active Project" })).toHaveValue("p1");
+  expect(await page.evaluate(() => typeof navigator.locks?.query === "function")).toBe(true);
+  expect(await sendingPage.evaluate(() => typeof navigator.locks?.request === "function")).toBe(true);
+  await page.evaluate((name) => new Promise<void>((ready) => {
+    const held = new Promise<void>((release) => window.addEventListener("fixture-release-native-lock", () => release(), { once: true }));
+    void navigator.locks.request(name, async () => { ready(); await held; });
+  }), lockName);
+  const pending = () => page.evaluate(async (name) => (await navigator.locks.query()).pending?.filter((lock) => lock.name === name).length, lockName);
+  try {
+    await sending.composer.fill(text);
+    await sending.send();
+    await expect.poll(pending).toBe(1);
+    await page.evaluate(({ name, chat }) => {
+      void navigator.locks.request(name, () => {
+        const prefix = `a30_conv_draft_u_u1_${chat}|draft|`;
+        const row = Object.keys(localStorage).find((key) => key.startsWith(prefix));
+        sessionStorage.setItem("fixture-later-lock-observation", row ? JSON.parse(localStorage.getItem(row)!).text : "missing");
+      });
+    }, { name: lockName, chat: target });
+    await expect.poll(pending).toBe(2);
+    expect(await persistedDraft(page, "u1", target)).toBeNull();
+    expect(posts).toBe(0);
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-release-native-lock")));
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("fixture-later-lock-observation"))).toBe(text);
+    await requestStarted.wait;
+    allowResponse.open();
+    await expect(sendingPage.getByRole("log").getByText(text, { exact: true })).toBeVisible();
+    await expect(sending.composer).toHaveValue("");
+    expect(posts).toBe(1);
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-release-native-lock"))).catch(() => {});
+    allowResponse.open();
+  }
 });

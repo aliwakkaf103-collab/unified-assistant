@@ -478,12 +478,14 @@ export function ConversationsScreen({
   type FailedSend = { text: string; attachments: Record<string, unknown>[] };
   const [failedSends, setFailedSends] = useState<Record<string, FailedSend>>({});
   const [storedRecoveries, setStoredRecoveries] = useState<Record<string, DraftRecovery[]>>({});
-  const [recoveryScanIncomplete, setRecoveryScanIncomplete] = useState<Record<string, boolean>>({});
   const [localRecoveries, setLocalRecoveries] = useState<Record<string, DraftRecovery[]>>({});
   const [selectedRecoveries, setSelectedRecoveries] = useState<Record<string, string>>({});
   const [dismissedRecoveries, setDismissedRecoveries] = useState<Record<string, string[]>>({});
   const [recoveryError, setRecoveryError] = useState<{ id: string; message: string } | null>(null);
-  const [draftRecovery, setDraftRecovery] = useState<{ project: string; id: string; source: string | null; destination: string | null; savedAttempt: string | null } | null>(null);
+  type CopyReview = { project: string; id: string; source: string | null; destination: string | null; savedAttempt: string | null; scanComplete: boolean };
+  const [recoveryReadView, setRecoveryReadView] = useState<{ incomplete: Record<string, boolean>; preview: CopyReview | null }>({ incomplete: {}, preview: null });
+  const copyReviewSelection = useRef<{ project: string; recovery: DraftRecovery } | null>(null);
+  const draftRecovery = recoveryReadView.preview;
   const allRecoveryOptions = [...new Map([
     ...(storedRecoveries[projectId] || []), ...(localRecoveries[projectId] || []),
   ].map((recovery) => [recovery.id, recovery])).values()].sort(orderDraftRecoveries);
@@ -495,8 +497,16 @@ export function ConversationsScreen({
 
   function refreshRecoveries(project: string) {
     if (!project || !draftSession.isCurrent()) return;
-    const { records, complete } = draftSession.readRecoveries(project);
-    setRecoveryScanIncomplete((old) => Boolean(old[project]) === !complete ? old : { ...old, [project]: !complete });
+    const scan = draftSession.readRecoveries(project);
+    const { records, complete } = scan;
+    const selection = copyReviewSelection.current;
+    const preview = selection?.project === project ? readSavedDraftCopies(project, selection.recovery, scan) : undefined;
+    // Publish the scan warning and its open preview together. A complete
+    // background read cannot clear the warning while leaving old preview text.
+    setRecoveryReadView((old) => {
+      const incomplete = Boolean(old.incomplete[project]) === !complete ? old.incomplete : { ...old.incomplete, [project]: !complete };
+      return incomplete === old.incomplete && !preview ? old : { incomplete, preview: preview ?? old.preview };
+    });
     setStoredRecoveries((old) => {
       const previous = old[project] || [];
       if (!records.length && (!complete || !previous.length)) return old;
@@ -506,7 +516,6 @@ export function ConversationsScreen({
       const known = new Map([...previous, ...records].map((recovery) => [recovery.id, recovery]));
       return { ...old, [project]: [...known.values()] };
     });
-    return { records, complete };
   }
   useEffect(() => {
     if (!projectId) return;
@@ -527,7 +536,7 @@ export function ConversationsScreen({
     // slots stay untouched. A reload or the explicit review button can show it.
     setDismissedRecoveries((old) => ({ ...old, [project]: [...(old[project] || []), id] }));
     openSeqRef.current += 1;
-    setDraftRecovery(null);
+    closeDraftCopyReview();
     setRecoveryError((old) => old?.id === id ? null : old);
     refreshRecoveries(project);
   }
@@ -543,6 +552,7 @@ export function ConversationsScreen({
     } else {
       setLocalRecoveries((old) => ({ ...old, [project]: [...(old[project] || []).filter((r) => r.id !== id), recovery] }));
     }
+    if (projectRef.current === project) closeDraftCopyReview();
     setSelectedRecoveries((old) => ({ ...old, [project]: id }));
     setDismissedRecoveries((old) => ({ ...old, [project]: (old[project] || []).filter((entry) => entry !== id) }));
     refreshRecoveries(project);
@@ -1497,38 +1507,41 @@ export function ConversationsScreen({
   const visibleDraftRecovery = draftRecovery && emptyCreated?.id === draftRecovery.id &&
     projectId === draftRecovery.project && draftSession.isCurrent() ? draftRecovery : null;
 
-  function showSavedDraftCopies(recovery: DraftRecovery, records: DraftRecovery[]) {
+  function readSavedDraftCopies(project: string, recovery: DraftRecovery, scan: ReturnType<typeof draftSession.readRecoveries>): CopyReview {
     const source = draftSession.snapshot("new")?.text || draftSession.recoverExact("new", recovery.attempted)?.text || null;
     const destination = draftSession.snapshot(recovery.id)?.text || draftSession.recoverExact(recovery.id, recovery.attempted)?.text || null;
-    const storedAttempt = records.find((record) => record.id === recovery.id && sameDraft(record.attempted, recovery.attempted));
+    const storedAttempt = scan.records.find((record) => record.id === recovery.id && sameDraft(record.attempted, recovery.attempted));
     const savedAttempt = storedAttempt?.attempted.text || null;
-    setDraftRecovery({ project: projectId, id: recovery.id, source, destination,
-      savedAttempt: savedAttempt !== source && savedAttempt !== destination ? savedAttempt : null });
+    return { project, id: recovery.id, source, destination, scanComplete: scan.complete,
+      savedAttempt: savedAttempt !== source && savedAttempt !== destination ? savedAttempt : null };
+  }
+
+  function closeDraftCopyReview() {
+    copyReviewSelection.current = null;
+    setRecoveryReadView((old) => old.preview ? { ...old, preview: null } : old);
   }
 
   function reviewSavedDraftCopies() {
     if (!emptyCreated || !draftSession.isCurrent() || projectRef.current !== projectId) return;
-    if (visibleDraftRecovery) { setDraftRecovery(null); return; }
-    const scan = refreshRecoveries(projectId);
-    if (scan) showSavedDraftCopies(emptyCreated, scan.records);
+    if (visibleDraftRecovery) { closeDraftCopyReview(); return; }
+    copyReviewSelection.current = { project: projectId, recovery: emptyCreated };
+    refreshRecoveries(projectId);
   }
 
   function retryRecoveryScan() {
-    if (projectRef.current !== projectId) return;
-    const scan = refreshRecoveries(projectId);
-    if (scan && emptyCreated && visibleDraftRecovery) showSavedDraftCopies(emptyCreated, scan.records);
+    if (projectRef.current === projectId) refreshRecoveries(projectId);
   }
 
   function restoreDismissedRecoveries() {
     setDismissedRecoveries((old) => ({ ...old, [projectId]: [] }));
-    setDraftRecovery(null);
+    closeDraftCopyReview();
     setRecoveryError(null);
     refreshRecoveries(projectId);
   }
 
   const banner = (
     <>
-      {recoveryScanIncomplete[projectId] && draftSession.isCurrent() && <StateBanner tone="info"
+      {(recoveryReadView.incomplete[projectId] || visibleDraftRecovery?.scanComplete === false) && draftSession.isCurrent() && <StateBanner tone="info"
         message={t("draftRecoveryScanIncomplete")} retryLabel={t("checkSavedDraftAttempts")} onRetry={retryRecoveryScan} />}
       {emptyCreated && <div className="draft-recovery-panel">
         <div role="status" aria-live="polite">
@@ -1541,9 +1554,9 @@ export function ConversationsScreen({
           .replace("{n}", String(attemptPosition(emptyCreated.id))).replace("{total}", String(allRecoveryOptions.length))}</p>}
         {recoveryOptions.length > 1 && <ul className="draft-recovery-options" aria-label={t("draftRecoveryAttempts")}>
           {recoveryOptions.map((option) => <li key={option.id}>
-            <Button variant="secondary" aria-pressed={emptyCreated.id === option.id} onClick={() => {
+            <Button variant="secondary" data-recovery-attempt={option.id} aria-pressed={emptyCreated.id === option.id} onClick={() => {
               openSeqRef.current += 1;
-              setDraftRecovery(null);
+              closeDraftCopyReview();
               setRecoveryError(null);
               setSelectedRecoveries((old) => ({ ...old, [projectId]: option.id }));
             }}>
