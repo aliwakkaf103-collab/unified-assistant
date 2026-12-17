@@ -182,24 +182,28 @@ export function captureDraftSession() {
       const prefix = recoveryPrefix(project);
       return Boolean(prefix) && (changedKey === null || changedKey.startsWith(prefix));
     },
-    readRecoveries: (project: string): DraftRecovery[] | null => {
+    readRecoveries: (project: string): { records: DraftRecovery[]; complete: boolean } => {
       const prefix = recoveryPrefix(project);
-      if (!prefix) return null;
       const records: DraftRecovery[] = [];
+      if (!prefix) return { records, complete: false };
+      let complete = true;
       try {
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
           if (!k?.startsWith(prefix)) continue;
-          const raw = localStorage.getItem(k);
-          if (!raw) continue;
-          let value: Partial<DraftRecovery> | null;
-          try { value = JSON.parse(raw); } catch { continue; }
-          if (!value || typeof value.id !== "string" || recoveryKey(project, value.id) !== k ||
-              !value.reason || !recoveryReasons.has(value.reason) || !snapshotValue(value.attempted)) continue;
-          records.push(value as DraftRecovery);
+          try {
+            const raw = localStorage.getItem(k);
+            const value = raw === null ? null : JSON.parse(raw) as Partial<DraftRecovery> | null;
+            if (!value || typeof value.id !== "string" || recoveryKey(project, value.id) !== k ||
+                !value.reason || !recoveryReasons.has(value.reason) || !snapshotValue(value.attempted)) {
+              complete = false;
+              continue;
+            }
+            records.push(value as DraftRecovery);
+          } catch { complete = false; }
         }
-        return records.sort(orderDraftRecoveries);
-      } catch { return null; }
+      } catch { complete = false; }
+      return { records: records.sort(orderDraftRecoveries), complete };
     },
     forgetRecovery: (project: string, id: string): boolean => {
       const k = recoveryKey(project, id);

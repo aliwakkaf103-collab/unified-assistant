@@ -478,6 +478,7 @@ export function ConversationsScreen({
   type FailedSend = { text: string; attachments: Record<string, unknown>[] };
   const [failedSends, setFailedSends] = useState<Record<string, FailedSend>>({});
   const [storedRecoveries, setStoredRecoveries] = useState<Record<string, DraftRecovery[]>>({});
+  const [recoveryScanIncomplete, setRecoveryScanIncomplete] = useState<Record<string, boolean>>({});
   const [localRecoveries, setLocalRecoveries] = useState<Record<string, DraftRecovery[]>>({});
   const [selectedRecoveries, setSelectedRecoveries] = useState<Record<string, string>>({});
   const [dismissedRecoveries, setDismissedRecoveries] = useState<Record<string, string[]>>({});
@@ -493,8 +494,18 @@ export function ConversationsScreen({
   const attemptPosition = (id: string) => allRecoveryOptions.findIndex((recovery) => recovery.id === id) + 1;
 
   function refreshRecoveries(project: string) {
-    const records = draftSession.readRecoveries(project);
-    if (records) setStoredRecoveries((old) => !records.length && !old[project]?.length ? old : { ...old, [project]: records });
+    if (!project || !draftSession.isCurrent()) return;
+    const { records, complete } = draftSession.readRecoveries(project);
+    setRecoveryScanIncomplete((old) => Boolean(old[project]) === !complete ? old : { ...old, [project]: !complete });
+    setStoredRecoveries((old) => {
+      const previous = old[project] || [];
+      if (!records.length && (!complete || !previous.length)) return old;
+      if (complete) return { ...old, [project]: records };
+      // A partial read can reveal a new attempt, but cannot establish that an
+      // earlier verified record is gone. Keep both until a complete scan.
+      const known = new Map([...previous, ...records].map((recovery) => [recovery.id, recovery]));
+      return { ...old, [project]: [...known.values()] };
+    });
   }
   useEffect(() => {
     if (!projectId) return;
@@ -1490,7 +1501,7 @@ export function ConversationsScreen({
     if (visibleDraftRecovery) { setDraftRecovery(null); return; }
     const source = draftSession.snapshot("new")?.text || draftSession.recoverExact("new", emptyCreated.attempted)?.text || null;
     const destination = draftSession.snapshot(emptyCreated.id)?.text || draftSession.recoverExact(emptyCreated.id, emptyCreated.attempted)?.text || null;
-    const storedAttempt = draftSession.readRecoveries(projectId)?.find((recovery) =>
+    const storedAttempt = draftSession.readRecoveries(projectId).records.find((recovery) =>
       recovery.id === emptyCreated.id && sameDraft(recovery.attempted, emptyCreated.attempted));
     const savedAttempt = storedAttempt?.attempted.text || null;
     setDraftRecovery({ project: projectId, id: emptyCreated.id, source, destination,
@@ -1506,6 +1517,8 @@ export function ConversationsScreen({
 
   const banner = (
     <>
+      {recoveryScanIncomplete[projectId] && draftSession.isCurrent() && <StateBanner tone="info"
+        message={t("draftRecoveryScanIncomplete")} retryLabel={t("checkSavedDraftAttempts")} onRetry={() => refreshRecoveries(projectId)} />}
       {emptyCreated && <div className="draft-recovery-panel">
         <div role="status" aria-live="polite">
           <strong>{t(emptyCreated.reason === "pending" ? "newChatSendUnconfirmed" : "emptyChatCreatedUnsent")}</strong>

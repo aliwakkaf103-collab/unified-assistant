@@ -216,18 +216,38 @@ describe("drafts (per-user scoped localStorage)", () => {
     const editor = captureDraftSession();
     const attempted = editor.write("new", "safe saved text")!;
     expect(editor.recordRecovery("p1", { id: "c1", reason: "pending", attempted })).toBe(true);
-    expect(editor.readRecoveries("p2")).toEqual([]);
-    expect(captureDraftSession().readRecoveries("p1")).toEqual([{ id: "c1", reason: "pending", attempted }]);
+    expect(editor.readRecoveries("p2")).toEqual({ records: [], complete: true });
+    expect(captureDraftSession().readRecoveries("p1")).toEqual({ records: [{ id: "c1", reason: "pending", attempted }], complete: true });
     expect(editor.recordRecovery("p1", { id: "c1", reason: "cleanupUncertain", attempted })).toBe(true);
     editor.forgetRecovery("p2", "c1");
-    expect(editor.readRecoveries("p1")?.[0]?.reason).toBe("cleanupUncertain");
+    expect(editor.readRecoveries("p1").records[0]?.reason).toBe("cleanupUncertain");
     editor.forgetRecovery("p1", "c1");
-    expect(editor.readRecoveries("p1")).toEqual([]);
+    expect(editor.readRecoveries("p1")).toEqual({ records: [], complete: true });
     expect(editor.read("new")).toBe("safe saved text");
     expect(editor.recordRecovery("p1", { id: "c1", reason: "pending", attempted })).toBe(true);
     setDraftScope("user-b");
-    expect(editor.readRecoveries("p1")).toBeNull();
-    expect(captureDraftSession().readRecoveries("p1")).toEqual([]);
+    expect(editor.readRecoveries("p1")).toEqual({ records: [], complete: false });
+    expect(captureDraftSession().readRecoveries("p1")).toEqual({ records: [], complete: true });
+  });
+
+  it("returns readable attempts without claiming the scan is complete when another record is unreadable", () => {
+    setDraftScope("user-a");
+    const editor = captureDraftSession();
+    const one = { id: "c1", reason: "pending", attempted: editor.write("new", "first")! } as const;
+    const two = { id: "c2", reason: "destinationUncertain", attempted: editor.write("new", "second")! } as const;
+    expect(editor.recordRecovery("p1", one)).toBe(true);
+    expect(editor.recordRecovery("p1", two)).toBe(true);
+    const read = localStorage.getItem;
+    const key = "a30_conv_draft_u_user-a_new|recovery|p1|c1";
+    const before = read(key);
+    const mocked = vi.spyOn(localStorage, "getItem").mockImplementation((k) => {
+      if (k === key) throw new Error("fixture scan failure");
+      return read(k);
+    });
+    try { expect(editor.readRecoveries("p1")).toEqual({ complete: false, records: [two] }); }
+    finally { mocked.mockRestore(); }
+    expect(read(key)).toBe(before);
+    expect(editor.readRecoveries("p1")).toEqual({ complete: true, records: [two, one] });
   });
 
   it("will not read, write or hide through a delayed callback from an old login", () => {
