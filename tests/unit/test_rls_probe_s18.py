@@ -89,6 +89,15 @@ class TestStaticRlsCoverage(unittest.TestCase):
         explicit_enable = set(re.findall(r"ALTER TABLE\s+(\w+)\s+ENABLE ROW LEVEL SECURITY", text, re.I))
         explicit_force = set(re.findall(r"ALTER TABLE\s+(\w+)\s+FORCE ROW LEVEL SECURITY", text, re.I))
         policy = set(re.findall(r"CREATE POLICY\s+tenant_isolation\s+ON\s+(\w+)", text, re.I))
+        # The receipt ledger uses a different name for its tenant policy. Count it
+        # only if the policy scopes both visible rows and writes to the tenant.
+        receipt_tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+        receipt_policy = (
+            "CREATE POLICY telegram_pilot_tenant ON telegram_pilot_receipts "
+            f"USING ({receipt_tenant}) WITH CHECK ({receipt_tenant});"
+        )
+        if receipt_policy in " ".join(text.split()):
+            policy.add("telegram_pilot_receipts")
         # Later loops: `for tbl in (...)` lists of quoted names inside a migration that also forces RLS.
         for path in sorted(MIGRATIONS.glob("*.py")):
             body = path.read_text(encoding="utf-8")

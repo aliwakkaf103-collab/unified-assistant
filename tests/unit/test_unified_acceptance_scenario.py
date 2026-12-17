@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -20,4 +21,5 @@ def test_unified_acceptance_scenario() -> None:
         timeout=180,
     )
     assert proc.returncode == 0, f"acceptance scenario failed:\n{proc.stdout}\n{proc.stderr}"
-    assert proc.stdout.count("PASS") == 10
+    passed = re.findall(r"(?m)^PASS  (\d+)\.", proc.stdout)
+    assert passed == [str(n) for n in range(1, 16)], proc.stdout

@@ -32,7 +32,8 @@ from pathlib import Path
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-for pkg in ("apps/api", "apps/worker", "packages/domain", "packages/contracts", "packages/policies", "packages/providers"):
+for pkg in ("apps/api", "apps/worker", "packages/domain", "packages/contracts", "packages/policies", "packages/providers",
+            "packages/persona", "packages/helpers", "packages/jobs"):
     sys.path.insert(0, str(ROOT / pkg))
 
 FAILS: list[str] = []

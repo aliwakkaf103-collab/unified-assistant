@@ -56,11 +56,12 @@ class TestOpenAPIContractAndEndpointsP13(unittest.TestCase):
 
         live_schema = app.openapi()
         live_paths = set(live_schema["paths"].keys())
-        app_api_routes = {
-            r.path
-            for r in app.routes
-            if isinstance(r, APIRoute) and r.path.startswith("/api/v1/")
-        }
+        versioned_routes = [r for r in app.routes if isinstance(r, APIRoute) and r.path.startswith("/api/v1/")]
+        hidden = {r.path for r in versioned_routes if not r.include_in_schema}
+        fixture_route = "/api/v1/conversations/{conversation_id}/local-draft-review/{review_id}"
+        self.assertEqual(hidden, {fixture_route}, "Only the configured local draft fixture is outside the public schema")
+        self.assertNotIn(fixture_route, yaml_text)
+        app_api_routes = {r.path for r in versioned_routes if r.include_in_schema}
         self.assertEqual(app_api_routes, live_paths)
         for path in app_api_routes:
             self.assertIn(path, yaml_text, f"Route {path} missing from openapi.yaml")

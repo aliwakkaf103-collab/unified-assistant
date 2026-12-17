@@ -20,6 +20,10 @@ def test_directory_and_disabled_catalogs_do_not_load_implementation():
     root=Path(__file__).resolve().parents[2]
     source=r'''
 import sys
+from pathlib import Path
+root = Path.cwd()
+for package in ("apps/api", "packages/contracts"):
+    sys.path.insert(0, str(root / package))
 from app import provider_directory,public_catalog_registry,quick_answers,public_provider_http
 
 def loaded():

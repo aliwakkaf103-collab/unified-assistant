@@ -30,13 +30,22 @@ class TestWebDashboardP5Structure(unittest.TestCase):
     def test_03_every_api_path_used_in_web_exists_in_openapi_yaml(self) -> None:
         openapi_text = (ROOT_DIR / "openapi.yaml").read_text(encoding="utf-8")
         used_paths: set[str] = set()
+        fixture_path = "/conversations/{id}/local-draft-review/{id}"
+        fixture_calls: set[Path] = set()
         for file_path in WEB_SRC.rglob("*.ts*"):
             content = file_path.read_text(encoding="utf-8")
             for match in re.findall(r'apiFetch(?:<[^>]+>)?\(["`]([^"`?]+)', content):
                 # Normalize template ${...} to wildcard match against OpenAPI path segments
                 normalized = re.sub(r"\$\{[^}]+\}", "{id}", match)
-                used_paths.add(normalized)
+                if normalized == fixture_path:
+                    fixture_calls.add(file_path.relative_to(WEB_SRC))
+                else:
+                    used_paths.add(normalized)
 
+        # The only off-contract client call belongs to the explicit local rehearsal UI.
+        self.assertEqual(fixture_calls, {Path("screens/LocalDraftReviewAction.tsx")})
+        fixture_pattern = re.escape(f"/api/v1{fixture_path}").replace(r"\{id\}", r"\{[^}]+\}")
+        self.assertNotRegex(openapi_text, fixture_pattern)
         self.assertGreaterEqual(len(used_paths), 15)
         for p in used_paths:
             pattern = re.escape(f"/api/v1{p}").replace(r"\{id\}", r"\{[^}]+\}")

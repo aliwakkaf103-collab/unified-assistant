@@ -18,7 +18,7 @@ def _fail(*_args, **_kwargs):
 def test_inbound_telegram_audio_does_not_download_transcribe_or_dispatch(monkeypatch, field, forwarded):
     monkeypatch.setenv('A30_TEXT_ONLY_PILOT', 'true')
     monkeypatch.setattr(tg, '_seen_updates', {})
-    for name in ('_download_telegram_file', '_default_transcribe', '_chat', '_forwarded'):
+    for name in ('_download_telegram_file', '_default_transcribe', '_chat', 'send_telegram_voice'):
         monkeypatch.setattr(tg, name, _fail)
 
     @contextmanager
@@ -32,11 +32,14 @@ def test_inbound_telegram_audio_does_not_download_transcribe_or_dispatch(monkeyp
         msg['forward_origin'] = {'type': 'hidden_user', 'sender_user_name': 'Synthetic fixture', 'date': 1}
     send = Mock()
     update = {'update_id': 1, 'message': msg}
-    assert tg.process_update(update, 'pilot', None, send) == 'text_only_pilot'
+    # Forwarded media takes the untrusted-content refusal before the normal media path.
+    expected = 'forwarded' if forwarded else 'text_only_pilot'
+    assert tg.process_update(update, 'pilot', None, send) == expected
     assert tg.process_update(update, 'pilot', None, send) == 'ignored'
     send.assert_called_once()
     assert send.call_args.args[0] == '7'
-    assert 'supports text only' in send.call_args.args[1]
+    notice = 'That is a forwarded message, so I did not act on it.' if forwarded else 'This pilot supports text only.'
+    assert notice in send.call_args.args[1]
 
 
 def test_telegram_speech_output_remains_off_even_when_requested(monkeypatch):

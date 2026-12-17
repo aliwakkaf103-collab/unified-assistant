@@ -31,7 +31,7 @@ from unittest import mock
 from uuid import uuid4
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-for pkg in ("apps/api", "packages/domain", "packages/contracts", "packages/policies", "packages/providers", "packages/persona", "packages/helpers"):
+for pkg in ("apps/api", "packages/domain", "packages/contracts", "packages/policies", "packages/providers", "packages/persona", "packages/helpers", "packages/jobs"):
     sys.path.insert(0, str(ROOT_DIR / pkg))
 
 _DB = tempfile.NamedTemporaryFile(suffix=".db", delete=False)

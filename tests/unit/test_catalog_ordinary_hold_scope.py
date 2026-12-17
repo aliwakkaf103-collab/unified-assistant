@@ -8,8 +8,11 @@ from app.catalog_scope_hold import HELD_ORIGINAL_IDS
 def test_all_runtime_holds_match_exact_saved_original_reasons():
     evidence=Path(__file__).resolve().parents[2]/'docs/integrations/recovery-wave17-evidence.json'
     pending=json.loads(evidence.read_text())['historical_pending']
-    assert len(HELD_ORIGINAL_IDS)==18
     assert HELD_ORIGINAL_IDS=={r['slug'] for r in pending}
+
+
+def test_public_registry_excludes_all_held_original_ids():
+    assert len(HELD_ORIGINAL_IDS)==18
     assert not HELD_ORIGINAL_IDS & {r[0] for r in public_catalog_registry.ROUTES}
 
 
