@@ -1,6 +1,7 @@
 """Synthetic checks for a read-only Vercel rehearsal. No external transport."""
 import contextlib
 import importlib
+import json
 import subprocess
 import sys
 import tomllib
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 
 import pilot_rehearsal as rehearsal
 from pilot_rehearsal_assets import ASSETS, SCRIPT_PATH, STYLE_PATH
+from scripts import check_rex_vercel_output as build_check
 from scripts import prepare_rex_web_rehearsal as package
 from app.config import validate_security_config
 
@@ -212,10 +214,43 @@ def test_staged_package_contains_only_exact_probe_sources_and_inert_public_asset
     assert descriptor['tool']['vercel']['entrypoint'] == 'pilot_rehearsal_vercel:app'
     assert set(p.relative_to(dest).as_posix() for p in dest.rglob('*') if p.is_file()) == {
         'pilot_rehearsal_vercel.py', 'pilot_rehearsal.py', 'pilot_rehearsal_assets.py', 'pilot_startup.py',
-        'pyproject.toml', *('public' + path for path in ASSETS),
+        'pyproject.toml', 'vercel.json', *('public' + path for path in ASSETS),
     }
+    edge = json.loads((dest / 'vercel.json').read_text())
+    assert set(edge) == {'framework', 'headers'} and edge['framework'] == 'fastapi'
+    assert [rule['source'] for rule in edge['headers']] == sorted(ASSETS)
+    for rule in edge['headers']:
+        assert len(rule['headers']) == 7
+        assert {h['key'].lower(): h['value'] for h in rule['headers']} == {
+            'cache-control': 'no-store', 'content-security-policy': rehearsal._CSP.decode('ascii'),
+            'cdn-cache-control': 'no-store', 'vercel-cdn-cache-control': 'no-store',
+            'content-type': ASSETS[rule['source']][1] + '; charset=utf-8',
+            'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow',
+        }
     for path, (data, _) in ASSETS.items():
         assert (dest / ('public' + path)).read_bytes() == data
     assert all('posthog' not in dep.lower() and 'openai' not in dep.lower() for dep in descriptor['project']['dependencies'])
     with pytest.raises(FileExistsError):
         package.prepare(dest)
+
+
+@pytest.mark.parametrize(('kind', 'index'), [
+    ('post-shadow', 0), ('cache-overlap', 0), ('javascript-mime', 0), ('conditional-rewrite', 6),
+    ('duplicate-header-rule', 3),
+])
+def test_generated_route_gate_rejects_shadows_and_header_overrides(kind, index):
+    rules = build_check.expected_routes()
+    build_check.verify_routes(rules)
+    if kind == 'post-shadow':
+        rules.insert(0, {'src': '/api/(.*)', 'methods': ['POST'], 'status': 418})
+    elif kind == 'cache-overlap':
+        rules.insert(0, {'src': '/assets/(.*)', 'headers': {'Cache-Control': 'public'}, 'continue': True})
+    elif kind == 'javascript-mime':
+        assert rules[0]['headers']['Content-Type'] == 'text/javascript; charset=utf-8'
+        rules[0]['headers']['Content-Type'] = 'text/plain'
+    elif kind == 'conditional-rewrite':
+        rules[-1]['methods'] = ['GET']
+    else:
+        rules.insert(3, rules[0].copy())
+    with pytest.raises(RuntimeError, match=f'^Route rule {index} '):
+        build_check.verify_routes(rules)

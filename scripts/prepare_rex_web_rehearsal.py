@@ -36,6 +36,26 @@ def prepare(destination: Path) -> None:
         '[tool.vercel]\nentrypoint = "pilot_rehearsal_vercel:app"\n', encoding='utf-8',
     )
 
+    # A blank project can retain the "Other" preset even with a valid pyproject.
+    # Static responses may bypass ASGI, so pin their headers independently.
+    edge_headers = [
+        {'key': 'Cache-Control', 'value': 'no-store'},
+        {'key': 'CDN-Cache-Control', 'value': 'no-store'},
+        {'key': 'Vercel-CDN-Cache-Control', 'value': 'no-store'},
+        {'key': 'Content-Security-Policy', 'value': (
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; "
+            "worker-src 'none'; frame-ancestors 'none'"
+        )},
+        {'key': 'X-Content-Type-Options', 'value': 'nosniff'},
+        {'key': 'X-Robots-Tag', 'value': 'noindex, nofollow'},
+    ]
+    config = {'framework': 'fastapi', 'headers': [
+        {'source': name, 'headers': [*edge_headers,
+                                     {'key': 'Content-Type', 'value': ASSETS[name][1] + '; charset=utf-8'}]}
+        for name in sorted(ASSETS)
+    ]}
+    (destination / 'vercel.json').write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
