@@ -98,7 +98,31 @@ class PilotStartupGate:
         self.app = app
         self.state = state
 
+    async def _run_lifespan(self, scope, receive, send):
+        self.state.rex_startup_ready = False
+
+        async def observe_receive():
+            message = await receive()
+            if message['type'] in {'lifespan.startup', 'lifespan.shutdown'}:
+                self.state.rex_startup_ready = False
+            return message
+
+        async def observe_send(message):
+            if message['type'] != 'lifespan.startup.complete':
+                self.state.rex_startup_ready = False
+            await send(message)
+            # A failed or suspended acknowledgement is not completed startup.
+            if message['type'] == 'lifespan.startup.complete':
+                self.state.rex_startup_ready = True
+
+        try:
+            await self.app(scope, observe_receive, observe_send)
+        finally:
+            self.state.rex_startup_ready = False
+
     async def __call__(self, scope, receive, send):
+        if scope['type'] == 'lifespan':
+            return await self._run_lifespan(scope, receive, send)
         if getattr(self.state, "rex_startup_ready", False) is not True:
             if scope["type"] == "http":
                 body = b'{"error":{"code":"PILOT_NOT_READY","message":"Rex startup has not completed."}}'
@@ -147,14 +171,9 @@ def create_app():
 
         @asynccontextmanager
         async def pilot_lifespan(instance):
-            instance.state.rex_startup_ready = False
             require_receipt_schema()
             async with app_lifespan(instance) as state:
-                instance.state.rex_startup_ready = True
-                try:
-                    yield state
-                finally:
-                    instance.state.rex_startup_ready = False
+                yield state
 
         app.router.lifespan_context = pilot_lifespan
         app.add_middleware(PilotWebScope)

@@ -212,6 +212,70 @@ def test_unstarted_pilot_latch_never_calls_wrapped_http(monkeypatch):
     assert calls == [True]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ack_fails", [False, True])
+async def test_pilot_stays_closed_until_lifespan_ack_and_closes_on_shutdown(monkeypatch, ack_fails):
+    from contextlib import asynccontextmanager
+
+    import httpx
+
+    app = FastAPI()
+    calls = []
+    lifecycle = []
+    monkeypatch.setenv('A30_PILOT_RECEIPT_MODE', 'safe_stop')
+    monkeypatch.setitem(sys.modules, 'app.main', SimpleNamespace(app=app))
+    monkeypatch.setattr(ledger, 'require_receipt_schema', lambda: lifecycle.append('receipt-schema'))
+
+    @asynccontextmanager
+    async def fixture_life(_):
+        lifecycle.append('startup-local')
+        try:
+            yield
+        finally:
+            assert (await client.get('/api/v1/readyz')).status_code == 503
+            lifecycle.append('shutdown-local')
+
+    app.router.lifespan_context = fixture_life
+
+    @app.get('/api/v1/readyz')
+    async def ready():
+        calls.append('http')
+        return {'ready': True}
+
+    application = create_app()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url='http://fixture.invalid') as client:
+        messages = iter(('lifespan.startup', 'lifespan.shutdown'))
+
+        async def receive():
+            message = next(messages)
+            if message == 'lifespan.shutdown':
+                # The prior acknowledgement has now returned to the app.
+                assert (await client.get('/api/v1/readyz')).status_code == 200
+            return {'type': message}
+
+        async def send(message):
+            if message['type'] == 'lifespan.startup.complete':
+                assert lifecycle == ['receipt-schema', 'startup-local']
+                premature = await client.get('/api/v1/readyz')
+                assert premature.status_code == 503
+                assert premature.headers['cache-control'] == 'no-store'
+                assert not calls
+                if ack_fails:
+                    raise RuntimeError('synthetic server acknowledgement failed')
+            elif message['type'] in {'lifespan.startup.failed', 'lifespan.shutdown.complete'}:
+                assert (await client.get('/api/v1/readyz')).status_code == 503
+
+        invocation = application({'type': 'lifespan', 'asgi': {'version': '3.0'}, 'state': {}}, receive, send)
+        if ack_fails:
+            with pytest.raises(RuntimeError, match='synthetic server acknowledgement failed'):
+                await invocation
+        else:
+            await invocation
+        assert (await client.get('/api/v1/readyz')).status_code == 503
+    assert calls == ([] if ack_fails else ['http'])
+    assert lifecycle == ['receipt-schema', 'startup-local', 'shutdown-local']
+
+
 def test_direct_shared_app_keeps_general_api_lifespan(tmp_path, pytestconfig):
     """A fresh app.main:app launch is the general API, not a Rex entrypoint."""
     env = {
