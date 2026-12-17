@@ -465,6 +465,12 @@ html:not(.no-transitions) .nav-item {
   border-radius: var(--radius-panel);
 }
 
+.rex-auth-intro { margin-block-end: 1rem; }
+.rex-auth-intro h1 { margin: 0; font-size: 1.85rem; line-height: 1.35; }
+.rex-auth-intro p { margin: .35rem 0 0; color: var(--text-secondary); line-height: 1.65; }
+.rex-auth-intro h2 { margin: 1rem 0 0; font-size: 1rem; }
+.rex-auth-intro .rex-auth-access { font-size: .875rem; }
+
 .brand {
   font-family: var(--font-display);
   font-weight: 700;

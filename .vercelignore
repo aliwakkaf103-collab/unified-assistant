@@ -1,0 +1,11 @@
+.git
+apps/android
+tools/probes
+**/node_modules
+**/__pycache__
+*.pyc
+.env
+.env.*
+
+**/.posthog-sourcemaps
+**/*.map

@@ -1,0 +1,107 @@
+"""Tenant-scoped crash-safe receipts for the isolated Telegram pilot."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+
+from app.db import db_session
+from app.deps import ApiError
+
+_CAP = 2048
+
+
+def _unavailable() -> ApiError:
+    return ApiError(503, "SERVICE_UNAVAILABLE", "Pilot update store is unavailable")
+
+
+def _config() -> tuple[int, str, str, bytes]:
+    owner = os.getenv("A30_PILOT_TELEGRAM_OWNER_ID", "")
+    slug = os.getenv("A30_PILOT_TELEGRAM_TENANT_SLUG", "")
+    bot = os.getenv("TELEGRAM_BOT_TOKEN", "").strip().partition(":")[0]
+    secret = os.getenv("A30_PILOT_RECEIPT_KEY", "")
+    if (not re.fullmatch(r"[1-9][0-9]{0,15}", owner)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,62}", slug)
+            or not re.fullmatch(r"[1-9][0-9]{0,15}", bot)
+            or not re.fullmatch(r"[a-f0-9]{64}", secret)):
+        raise _unavailable()
+    return int(owner), slug, bot, bytes.fromhex(secret)
+
+
+def owner_allows(update, slug: str) -> bool:
+    owner, wanted_slug, _, _ = _config()
+    if slug != wanted_slug or not isinstance(update, dict) or set(update) != {"update_id", "message"}:
+        return False
+    mid = update["update_id"]
+    message = update["message"]
+    if type(mid) is not int or not 0 <= mid < 2**63 or not isinstance(message, dict):
+        return False
+    actor, chat = message.get("from"), message.get("chat")
+    return (isinstance(actor, dict) and isinstance(chat, dict)
+            and type(actor.get("id")) is int and actor["id"] == owner and actor.get("is_bot") is False
+            and type(chat.get("id")) is int and chat["id"] == owner and chat.get("type") == "private"
+            and isinstance(message.get("text"), str) and bool(message["text"].strip())
+            and not any(n in message for n in ("sender_chat", "via_bot", "external_reply", "forward_origin",
+                                               "forward_date", "forward_from", "forward_from_chat", "forward_sender_name",
+                                               "is_automatic_forward", "business_connection_id")))
+
+
+def _prepare(conn) -> None:
+    if conn.dialect != "postgresql":
+        raise _unavailable()
+    conn.execute("SET LOCAL synchronous_commit = on")
+    conn.execute("SET LOCAL statement_timeout = '2s'")
+
+
+def transition(update, slug: str, operation: str) -> str:
+    if operation not in {"receive", "start", "finish"} or not owner_allows(update, slug):
+        return "invalid"
+    _, _, bot, secret = _config()
+    try:
+        body = json.dumps(update, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
+    except (TypeError, ValueError, RecursionError):
+        return "invalid"
+    key = hmac.new(secret, f"key:{slug}:{bot}:{update['update_id']}".encode(), hashlib.sha256).hexdigest()
+    digest = hmac.new(secret, b"body:" + body, hashlib.sha256).hexdigest()
+    try:
+        with db_session() as conn:
+            _prepare(conn)
+            tenant = conn.execute("SELECT id FROM tenants WHERE slug = ? AND status = 'active'", (slug,)).fetchone()
+        if tenant is None:
+            return "invalid"
+        tenant_id = str(tenant["id"])
+        with db_session(tenant_id=tenant_id) as conn:
+            _prepare(conn)
+            # Serialize admissions to this small pilot ledger, including the quota check.
+            # Transaction exits and COMMIT finishes before an "admitted" outcome is visible to callers.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", ("wave78-tg:" + tenant_id,))
+            row = conn.execute("SELECT body_digest, phase FROM telegram_pilot_receipts WHERE tenant_id = ? AND receipt_key = ?",
+                               (tenant_id, key)).fetchone()
+            if row is None:
+                if operation != "receive":
+                    return "missing"
+                total = conn.execute("SELECT count(*) AS n FROM telegram_pilot_receipts WHERE tenant_id = ?", (tenant_id,)).fetchone()
+                if total["n"] >= _CAP:
+                    raise _unavailable()
+                conn.execute("INSERT INTO telegram_pilot_receipts (tenant_id, receipt_key, body_digest, phase) VALUES (?, ?, ?, 'pending')",
+                             (tenant_id, key, digest))
+                return "pending"
+            if not hmac.compare_digest(row["body_digest"], digest):
+                return "conflict"
+            phase = row["phase"]
+            if operation == "start" and phase == "pending":
+                target = "admitted"
+            elif operation == "finish" and phase == "admitted":
+                target = "complete"
+            else:
+                return "in_doubt" if phase == "admitted" else phase
+            conn.execute("UPDATE telegram_pilot_receipts SET phase = ?, changed_at = now() WHERE tenant_id = ? AND receipt_key = ?",
+                         (target, tenant_id, key))
+            return target
+    except ApiError:
+        raise
+    except Exception:
+        # Errors include an ambiguous COMMIT result. Never attempt the handler after one.
+        raise _unavailable() from None

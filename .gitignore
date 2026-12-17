@@ -6,3 +6,4 @@ tools/probes/out/
 __pycache__/
 *.pyc
 node_modules/
+.vercel

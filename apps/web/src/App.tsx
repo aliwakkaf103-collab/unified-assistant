@@ -616,7 +616,9 @@ function FreezeNotice() {
         borderBottom: "1px solid var(--banner-border)",
       }}
     >
-      {t("freezeNotice")}
+      {import.meta.env.VITE_REX_PRIVATE_PILOT === "1"
+        ? (lang === "ar" ? "نسخة تجريبية خاصة" : "Private pilot")
+        : t("freezeNotice")}
     </div>
   );
 }

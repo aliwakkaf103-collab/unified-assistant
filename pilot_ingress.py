@@ -1,0 +1,95 @@
+"""Host-only Telegram gate. This module sits outside the reviewed Wave 78 app."""
+import hmac
+import json
+import os
+import re
+
+_ROUTE = "/api/v1/channels/telegram/webhook"
+_MAX_BODY = 100_000
+
+
+class PilotIngress:
+    def __init__(self, app, owner: str, secret: str):
+        self.app = app
+        self.owner = int(owner) if re.fullmatch(r"[1-9][0-9]{0,15}", owner) else None
+        self.secret = secret.encode() if re.fullmatch(r"[A-Za-z0-9_-]{32,256}", secret) else None
+
+    @staticmethod
+    async def _respond(send, status):
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"cache-control", b"no-store"), (b"content-length", b"0")]})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+        if path != _ROUTE and not path.startswith(_ROUTE + "/"):
+            return await self.app(scope, receive, send)
+        if self.owner is None or self.secret is None:
+            return await self._respond(send, 503)
+        secrets = [v for k, v in scope.get("headers", ()) if k.lower() == b"x-telegram-bot-api-secret-token"]
+        if scope.get("method") != "POST" or len(secrets) != 1 or not hmac.compare_digest(secrets[0], self.secret):
+            return await self._respond(send, 401)
+        body = bytearray()
+        while True:
+            msg = await receive()
+            if msg.get("type") != "http.request":
+                return
+            part = msg.get("body", b"")
+            if len(body) + len(part) > _MAX_BODY:
+                return await self._respond(send, 413)
+            body.extend(part)
+            if not msg.get("more_body", False):
+                break
+        if not self._allows(body):
+            # Acknowledge Telegram transport only. Nothing reaches the app or the chat.
+            return await self._respond(send, 200)
+        payload = bytes(body)
+        delivered = False
+
+        async def replay():
+            nonlocal delivered
+            if delivered:
+                return await receive()
+            delivered = True
+            return {"type": "http.request", "body": payload, "more_body": False}
+
+        return await self.app(scope, replay, send)
+
+    def _allows(self, body):
+        def no_duplicates(pairs):
+            out = {}
+            for key, value in pairs:
+                if key in out:
+                    raise ValueError("duplicate key")
+                out[key] = value
+            return out
+
+        try:
+            update = json.loads(body, object_pairs_hook=no_duplicates)
+        except (ValueError, RecursionError):
+            return False
+        if not isinstance(update, dict) or set(update) != {"update_id", "message"}:
+            return False
+        update_id = update["update_id"]
+        msg = update["message"]
+        if type(update_id) is not int or not 0 <= update_id < 2**63 or not isinstance(msg, dict):
+            return False
+        actor = msg.get("from")
+        chat = msg.get("chat")
+        if not isinstance(actor, dict) or not isinstance(chat, dict):
+            return False
+        return (type(actor.get("id")) is int and actor["id"] == self.owner
+                and actor.get("is_bot") is False
+                and type(chat.get("id")) is int and chat["id"] == self.owner
+                and chat.get("type") == "private"
+                and isinstance(msg.get("text"), str) and bool(msg["text"].strip())
+                and not any(key in msg for key in ("sender_chat", "via_bot", "external_reply", "forward_origin",
+                                                   "forward_date", "forward_from", "forward_from_chat", "forward_sender_name",
+                                                   "is_automatic_forward", "business_connection_id")))
+
+
+def create_app():
+    from app.main import app
+    return PilotIngress(app, os.getenv("A30_PILOT_TELEGRAM_OWNER_ID", ""), os.getenv("TELEGRAM_WEBHOOK_SECRET", ""))

@@ -9,6 +9,8 @@ import { LangToggleLabel } from "../components/LangToggleLabel";
 import { useI18n } from "../i18n/I18nContext";
 import { isGoogleAuthorizationUrl } from "./safeNav";
 
+const rexPrivatePilot = import.meta.env.VITE_REX_PRIVATE_PILOT === "1";
+
 type AuthMode = "login" | "register" | "reset";
 
 function readResetToken(): string {
@@ -31,7 +33,7 @@ export function isAndroidAppWebView(): boolean {
 export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuthenticated: () => void; sessionExpired?: boolean }) {
   const { t, lang, setLang } = useI18n();
   const [resetToken, setResetToken] = useState(readResetToken);
-  const [mode, setMode] = useState<AuthMode>(resetToken ? "reset" : /^\/(register|signup)\/?$/.test(window.location.pathname) ? "register" : "login");
+  const [mode, setMode] = useState<AuthMode>(resetToken ? "reset" : !rexPrivatePilot && /^\/(register|signup)\/?$/.test(window.location.pathname) ? "register" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   // B017: show/hide toggle for the password fields - long generated passwords
@@ -247,7 +249,16 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
         </div>
         <Card className="login-card">
           {/* The page's only h1 (the shared Card title would be an h3). Same look as Card's title row. */}
-          <h1 style={{ margin: "0 0 12px", fontSize: 16 }}>{mode === "login" ? t("authLoginTitle") : mode === "register" ? t("authRegisterTitle") : t("authResetTitle")}</h1>
+          {rexPrivatePilot ? (
+            <header className="rex-auth-intro">
+              <h1>{lang === "ar" ? "ريكس" : "Rex"}</h1>
+              <p>{lang === "ar" ? "مساعد محادثة تجريبي. اسأله بالعربي أو جرّب معه فكرة أو نص." : "An early chat assistant. Ask a question, explore an idea, or work on a draft."}</p>
+              <h2>{mode === "reset" ? t("authResetTitle") : t("authLoginTitle")}</h2>
+              {mode === "login" && <p className="rex-auth-access">{lang === "ar" ? "الدخول للحسابات المفعّلة بس. التسجيل العام مقفّل." : "Sign-in is for activated accounts only. Public signup is closed."}</p>}
+            </header>
+          ) : (
+            <h1 style={{ margin: "0 0 12px", fontSize: 16 }}>{mode === "login" ? t("authLoginTitle") : mode === "register" ? t("authRegisterTitle") : t("authResetTitle")}</h1>
+          )}
           {sessionExpired && !expiredDismissed && !error && !success && <StateBanner tone="info" message={t("sessionExpiredBanner")} id="auth-session-expired" />}
           {error && <StateBanner tone="error" message={error} id="auth-error" />}
           {success && <StateBanner tone="success" message={success} id="auth-success" />}
@@ -331,7 +342,7 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
             )}
           </form>
 
-          {mode !== "reset" && !isAndroidAppWebView() && (
+          {!rexPrivatePilot && mode !== "reset" && !isAndroidAppWebView() && (
             <div style={{ marginTop: 14 }}>
               <Button type="button" variant="secondary" disabled={loading} onClick={startGoogle} data-testid="google-signin">
                 {mode === "login" ? t("authGoogleSignIn") : t("authGoogleSignUp")}
@@ -339,16 +350,16 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
             </div>
           )}
 
-          <div style={{ display: "flex", justifyContent: "space-between", marginTop: 14, fontSize: 13 }}>
+          {(!rexPrivatePilot || mode === "reset") && <div style={{ display: "flex", justifyContent: "space-between", marginTop: 14, fontSize: 13 }}>
             <button type="button" className="nav-item" style={{ width: "auto", padding: 4 }} onClick={() => { setError(null); setSuccess(null); setExpiredDismissed(true); setMode(mode === "login" ? "register" : "login"); }}>
               {mode === "login" ? t("authRegisterTitle") : t("authLoginTitle")}
             </button>
-            {mode !== "reset" && (
+            {!rexPrivatePilot && mode !== "reset" && (
               <button type="button" className="nav-item" style={{ width: "auto", padding: 4 }} onClick={() => { setError(null); setSuccess(null); setExpiredDismissed(true); setMode("reset"); }}>
                 {t("authResetTitle")}
               </button>
             )}
-          </div>
+          </div>}
         </Card>
       </div>
     </main>

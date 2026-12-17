@@ -435,6 +435,13 @@ _PILOT_UPDATE_TTL_SECONDS = 48 * 60 * 60
 
 def _pilot_transition(update: Any, tenant_slug: str, operation: str) -> str:
     """Store only a receipt digest and phase; retry needs the same authenticated body."""
+    backend = os.getenv("A30_PILOT_RECEIPT_STORE", "redis").strip().lower()
+    if backend == "postgres":
+        from app.telegram_pilot_pg import transition
+        return transition(update, tenant_slug, operation)
+    if backend != "redis":
+        raise ApiError(503, "SERVICE_UNAVAILABLE", "Pilot update store is unavailable")
+
     from redis import Redis
     from redis.exceptions import RedisError
 
