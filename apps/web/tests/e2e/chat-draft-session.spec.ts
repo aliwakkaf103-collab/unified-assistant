@@ -28,7 +28,7 @@ test("pagehide immediately after changing chats does not move an unsent draft ac
     window.dispatchEvent(new Event("pagehide"));
   });
   await expect(composer).toHaveValue("");
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c2"))).toBeNull();
+  expect(await persistedDraft(page, "u1", "c2")).toBeNull();
   await composer.fill("Synthetic draft in chat two");
   await page.goto("/");
   await page.locator(".bottom-tabs .tab").nth(2).dispatchEvent("click");
@@ -40,6 +40,20 @@ test("pagehide immediately after changing chats does not move an unsent draft ac
   await expect(composer).toHaveValue("Synthetic draft in chat two");
   expect(state.calls.some(({ path, method }) => path.endsWith("/messages") && method === "POST")).toBe(false);
 });
+
+async function persistedDraft(page: import("@playwright/test").Page, account: string, id: string): Promise<string | null> {
+  const base = `a30_conv_draft_u_${account}_${id}`;
+  const { legacy, rows, masks } = await page.evaluate((prefix) => {
+    const raw = Object.keys(localStorage).filter((key) => key.startsWith(`${prefix}|`));
+    return { legacy: localStorage.getItem(prefix),
+      rows: raw.filter((key) => key.startsWith(`${prefix}|draft|`)).map((key) => JSON.parse(localStorage.getItem(key)!)),
+      masks: raw.filter((key) => key.startsWith(`${prefix}|clear|`)).map((key) => JSON.parse(localStorage.getItem(key)!)),
+    };
+  }, base);
+  const active = rows.filter((row) => !masks.some((mask) => row.tick === mask.tick && row.writer === mask.writer));
+  active.sort((a, b) => b.tick - a.tick || b.writer.localeCompare(a.writer));
+  return active.length ? active[0].text || null : masks.some((mask) => mask.tick === 0 && mask.text === legacy) ? null : legacy;
+}
 
 async function openSyntheticChats(page: import("@playwright/test").Page) {
   await page.route("**/*", (route) => new URL(route.request().url()).hostname === "127.0.0.1"
@@ -162,7 +176,7 @@ test("a delayed transcription cannot edit the chat open after its recording", as
   await expect(page.getByRole("button", { name: "Record voice" })).toBeEnabled();
   await expect(chat.composer).toHaveValue("Other editor only");
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c2"))).toBe("Other editor only");
+  expect(await persistedDraft(page, "u1", "c2")).toBe("Other editor only");
 });
 
 test("expiry saves the last valid keystrokes and does not let a stale editor overwrite them", async ({ page }) => {
@@ -181,7 +195,7 @@ test("expiry saves the last valid keystrokes and does not let a stale editor ove
     window.dispatchEvent(new Event("pagehide"));
   });
   await expect(chat.composer).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c1"))).toBe("Last valid text before expiry");
+  expect(await persistedDraft(page, "u1", "c1")).toBe("Last valid text before expiry");
   await page.getByLabel(/email/i).first().fill("qa@example.test");
   await page.locator('input[type="password"]').first().fill("synthetic-password-only");
   await page.locator('form button[type="submit"], form .btn-primary').first().click();
@@ -221,20 +235,20 @@ test("a second verified tab does not replace the shared generation; an A-to-B tr
   await sameSignIn.evaluate((storageKey) => localStorage.setItem(storageKey, "verified-fixture-generation-B"), key);
   await expect(a.composer).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u2_c1"))).toBeNull();
+  expect(await persistedDraft(page, "u2", "c1")).toBeNull();
   held.open();
   await a.open("One");
   await expect(a.composer).toHaveValue("");
   await a.composer.fill("Only B's synthetic draft");
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u2_c1"))).toBe("Only B's synthetic draft");
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c1"))).toBeNull();
+  expect(await persistedDraft(page, "u2", "c1")).toBe("Only B's synthetic draft");
+  expect(await persistedDraft(page, "u1", "c1")).toBeNull();
 });
 
 test("restoring a parked page hides the old editor until fresh same-account identity and draft", async ({ page, context }) => {
   const writer = await context.newPage();
   const chat = await openSyntheticChats(page);
-  await openSyntheticChats(writer);
+  const writerChat = await openSyntheticChats(writer);
   const revalidating = barrier(), release = barrier();
   let delayMe = false;
   await page.route("**/api/v1/me", async (route) => {
@@ -248,10 +262,9 @@ test("restoring a parked page hides the old editor until fresh same-account iden
     window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
     if (getComputedStyle(document.getElementById("a30-verified-account")!).display !== "none") throw new Error("parked identity not hidden");
   });
-  await writer.goto("/");
-  await writer.evaluate(() => {
-    localStorage.setItem("a30_conv_draft_u_u1_c1", "Newest verified saved draft");
-  });
+  await writerChat.start();
+  await writerChat.open("One");
+  await writerChat.composer.fill("Newest verified saved draft");
   delayMe = true;
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await revalidating.wait;
@@ -259,7 +272,7 @@ test("restoring a parked page hides the old editor until fresh same-account iden
   release.open();
   await chat.open("One");
   await expect(chat.composer).toHaveValue("Newest verified saved draft");
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c1"))).toBe("Newest verified saved draft");
+  expect(await persistedDraft(page, "u1", "c1")).toBe("Newest verified saved draft");
 });
 
 test("a successful pending send cannot clear text typed after that send started", async ({ page }) => {
@@ -281,7 +294,7 @@ test("a successful pending send cannot clear text typed after that send started"
   await expect(page.getByText("Original synthetic message", { exact: true })).toBeVisible();
   await expect(chat.composer).toHaveValue("Newer same-chat draft");
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c1"))).toBe("Newer same-chat draft");
+  expect(await persistedDraft(page, "u1", "c1")).toBe("Newer same-chat draft");
 });
 
 test("assigned chat owns the saved draft and leaves the new-chat slot available", async ({ page }) => {
@@ -302,10 +315,7 @@ test("assigned chat owns the saved draft and leaves the new-chat slot available"
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   await chat.send();
   await posted.wait;
-  const slots = await page.evaluate(() => ({
-    temp: localStorage.getItem("a30_conv_draft_u_u1_new"),
-    assigned: localStorage.getItem("a30_conv_draft_u_u1_assigned-c3"),
-  }));
+  const slots = { temp: await persistedDraft(page, "u1", "new"), assigned: await persistedDraft(page, "u1", "assigned-c3") };
   finish.open();
   expect(slots).toEqual({ temp: null, assigned: "Temporary synthetic text" });
 });
@@ -318,7 +328,8 @@ test("a last valid edit is saved before a different tab could expire it", async 
     const edit = node as HTMLTextAreaElement;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(edit, "Last valid synthetic key event");
     edit.dispatchEvent(new Event("input", { bubbles: true }));
-    return localStorage.getItem("a30_conv_draft_u_u1_c1");
+    const key = Object.keys(localStorage).find((entry) => entry.startsWith("a30_conv_draft_u_u1_c1|draft|"));
+    return key ? JSON.parse(localStorage.getItem(key)!).text : null;
   });
   expect(savedWhileVerified).toBe("Last valid synthetic key event");
 });
@@ -353,7 +364,7 @@ test("retry with a document stays in the original conversation and keeps another
   expect(attempts).toHaveLength(2);
   expect(attempts[0]).toEqual(attempts[1]);
   expect(attempts[1]).toEqual(["/api/v1/conversations/c1/messages", {content: "Original text and attachment", attachments: [{type: "document", document_id: "synthetic-doc", filename: "local-fixture.txt", mime_type: "text/plain"}]}]);
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c2"))).toBe("Keep this unrelated text");
+  expect(await persistedDraft(page, "u1", "c2")).toBe("Keep this unrelated text");
 });
 
 test("retry of a temporary failure follows the assigned chat even when it fails again", async ({ page }) => {
@@ -381,7 +392,7 @@ test("retry of a temporary failure follows the assigned chat even when it fails 
   await expect(page.locator(".msg-failed")).toHaveCount(0);
   expect(creations).toBe(2);
   expect(sendAttempts).toBe(2);
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_new"))).toBeNull();
+  expect(await persistedDraft(page, "u1", "new")).toBeNull();
 });
 
 test("the browser session cookie change hides A even before a storage event", async ({ page, context }) => {
@@ -414,7 +425,7 @@ test("the browser session cookie change hides A even before a storage event", as
   ready.open();
   await chat.open("One");
   await expect(chat.composer).toHaveValue("");
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u2_c1"))).toBeNull();
+  expect(await persistedDraft(page, "u2", "c1")).toBeNull();
 });
 
 test("a rejected destination draft write preserves the source and identifies the empty chat", async ({ page }) => {
@@ -423,7 +434,7 @@ test("a rejected destination draft write preserves the source and identifies the
   await page.addInitScript(() => {
     const save = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
-      if (key === "a30_conv_draft_u_u1_empty-c3") throw new DOMException("fixture quota", "QuotaExceededError");
+      if (key === "a30_conv_draft_u_u1_empty-c3" || key.includes("empty-c3|draft|")) throw new DOMException("fixture quota", "QuotaExceededError");
       return save.call(this, key, value);
     };
   });
@@ -439,7 +450,7 @@ test("a rejected destination draft write preserves the source and identifies the
   const notice = page.getByText("An empty chat was created, but no message was sent.", { exact: true });
   await expect(notice).toBeVisible();
   await expect(chat.composer).toHaveValue("Unsent draft must survive a quota error");
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_new"))).toBe("Unsent draft must survive a quota error");
+  expect(await persistedDraft(page, "u1", "new")).toBe("Unsent draft must survive a quota error");
   expect(messagePosts).toEqual([]);
   const opened = page.waitForRequest(r => r.url().includes("/conversations/empty-c3/messages?"));
   await page.getByRole("button", {name: "Open empty chat"}).click();
@@ -471,7 +482,7 @@ test("real cross-tab expiry keeps the last valid edit for the same verified user
   await expect(draftTab.composer).toHaveCount(0);
   rejectIdentity.open();
   await expect(page.locator(".login-card")).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c1"))).toBe("Last edit before another tab expired the session");
+  expect(await persistedDraft(page, "u1", "c1")).toBe("Last edit before another tab expired the session");
   expired = false;
   await page.getByLabel(/email/i).first().fill("qa@example.test");
   await page.locator('input[type="password"]').first().fill("synthetic-password-only");
@@ -505,9 +516,140 @@ test("an independently saved destination draft is never overwritten by a tempora
   await expect.poll(() => page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_destination-c3"))).toBe("Independently saved newer draft");
   finish.open();
   await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toBeVisible();
-  expect(await page.evaluate(() => ({
-    temp: localStorage.getItem("a30_conv_draft_u_u1_new"),
-    target: localStorage.getItem("a30_conv_draft_u_u1_destination-c3"),
-  }))).toEqual({ temp: "First tab unsent draft", target: "Independently saved newer draft" });
+  expect({ temp: await persistedDraft(page, "u1", "new"), target: await persistedDraft(page, "u1", "destination-c3") })
+    .toEqual({ temp: "First tab unsent draft", target: "Independently saved newer draft" });
   expect(messagePosts).toEqual([]);
+});
+
+test("another tab's newer temporary edit stops an older pending create from sending", async ({ page, context }) => {
+  const other = await context.newPage();
+  const a = await openSyntheticChats(page), b = await openSyntheticChats(other);
+  const requested = barrier(), assign = barrier();
+  let sent = 0;
+  await page.route("**/api/v1/conversations", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    requested.open();
+    await assign.wait;
+    return route.fulfill({ status: 201, json: { data: { id: "created-but-unowned" } } });
+  });
+  await page.route("**/conversations/created-but-unowned/messages", (route) => {
+    if (route.request().method() === "POST") sent++;
+    return route.fallback();
+  });
+  await a.start();
+  await b.start();
+  await a.composer.fill("Earlier snapshot from tab A");
+  await a.send();
+  await requested.wait;
+  await b.composer.fill("Newer staged draft from tab B");
+  assign.open();
+  await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toBeVisible();
+  expect(sent).toBe(0);
+  await expect(b.composer).toHaveValue("Newer staged draft from tab B");
+});
+
+test("opening an empty chat pauses with unsent attachments and a failed opening keeps its notice", async ({ page }) => {
+  const chat = await openSyntheticChats(page);
+  let emptyReads = 0, sent = 0;
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "a30_conv_draft_u_u1_empty-with-notice" || key.includes("empty-with-notice|")) throw new DOMException("fixture quota", "QuotaExceededError");
+      return save.call(this, key, value);
+    };
+  });
+  await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 201, json: { data: { id: "empty-with-notice" } } }) : route.fallback());
+  await page.route("**/api/v1/documents/upload", (route) => route.fulfill({ json: { data: { document_id: "keep-original", status: "ready" } } }));
+  await page.route("**/api/v1/conversations/empty-with-notice/messages*", (route) => {
+    if (route.request().method() === "POST") sent++;
+    else emptyReads++;
+    return route.fulfill({ status: 503, json: { error: { code: "SERVICE_UNAVAILABLE" } } });
+  });
+  await chat.start();
+  await chat.composer.fill("Text and file stay in the originating editor");
+  await page.locator(".conv-composer input[type=file]").setInputFiles({name:"retain.txt",mimeType:"text/plain",buffer:Buffer.from("inert fixture")});
+  await chat.send();
+  const notice = page.getByText("An empty chat was created, but no message was sent.", { exact: true });
+  await expect(notice).toBeVisible();
+  await page.getByRole("button", { name: "Open empty chat" }).click();
+  await expect(page.getByText("Keep your unsent text and files here before opening the empty chat.", {exact:true})).toBeVisible();
+  expect(emptyReads).toBe(0);
+  await expect(chat.composer).toHaveValue("Text and file stay in the originating editor");
+  await expect(page.getByText("retain.txt", {exact:true})).toBeVisible();
+  await page.getByRole("button", { name: /remove.*retain|remove attachment/i }).click();
+  await page.getByRole("button", { name: "Open empty chat" }).click();
+  await expect.poll(() => emptyReads).toBe(1);
+  await expect(notice).toBeVisible();
+  await expect(chat.composer).toHaveValue("Text and file stay in the originating editor");
+  expect(sent).toBe(0);
+});
+
+test("when cleanup cannot be confirmed, distinct source and destination copies stay unsent", async ({ page }) => {
+  const chat = await openSyntheticChats(page);
+  let sent = 0;
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("a30_conv_draft_u_u1_new|clear|")) {
+        const newer = { tick: Date.now() * 1000 + 100_000_000, writer: "fixture-second-editor", text: "Newer retained source" };
+        save.call(this, "a30_conv_draft_u_u1_new|draft|fixture-second-editor", JSON.stringify(newer));
+        throw new DOMException("fixture cleanup failed", "QuotaExceededError");
+      }
+      return save.call(this, key, value);
+    };
+  });
+  await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 201, json: { data: { id: "two-recoverable-copies" } } }) : route.fallback());
+  await page.route("**/api/v1/conversations/two-recoverable-copies/messages", (route) => {
+    if (route.request().method() === "POST") sent++;
+    return route.fallback();
+  });
+  await chat.start();
+  await chat.composer.fill("Original copied destination");
+  await chat.send();
+  const outcome = page.getByText("An empty chat was created, but no message was sent.", { exact: true });
+  await expect(outcome).toBeVisible();
+  await expect(page.getByText("Check the original draft and the new chat before retrying. Both may have a copy.", { exact: true })).toBeVisible();
+  expect({ source: await persistedDraft(page,"u1","new"), destination: await persistedDraft(page,"u1","two-recoverable-copies") })
+    .toEqual({ source: "Newer retained source", destination: "Original copied destination" });
+  await page.getByRole("button", { name: "Review saved copies" }).click();
+  const copies = page.getByRole("region", { name: "Review saved copies" });
+  await expect(copies.getByText("Original draft", { exact: true })).toBeVisible();
+  await expect(copies.getByText("Newer retained source", { exact: true })).toBeVisible();
+  await expect(copies.getByText("New chat draft", { exact: true })).toBeVisible();
+  await expect(copies.getByText("Original copied destination", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open empty chat" }).click();
+  await expect(page.getByText("Keep your unsent text and files here before opening the empty chat.", { exact: true })).toBeVisible();
+  await expect(outcome).toBeVisible();
+  expect(sent).toBe(0);
+});
+
+test("a completed send in one tab cannot remove another tab's newer draft", async ({ page, context }) => {
+  const peer = await context.newPage();
+  const a = await openSyntheticChats(page), b = await openSyntheticChats(peer);
+  const dispatched = barrier(), finish = barrier();
+  let count = 0;
+  await page.route("**/api/v1/conversations/c1/messages", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    count++;
+    dispatched.open();
+    await finish.wait;
+    return route.fallback();
+  });
+  await a.start();
+  await b.start();
+  await a.open("One");
+  await b.open("One");
+  await a.composer.fill("Sent from tab A once");
+  await a.send();
+  await dispatched.wait;
+  await b.composer.fill("Newer text in tab B must remain unsent");
+  await expect.poll(() => persistedDraft(page,"u1","c1")).toBe("Newer text in tab B must remain unsent");
+  finish.open();
+  await expect(page.getByText("Sent from tab A once", {exact:true})).toBeVisible();
+  await expect(a.composer).toHaveValue("Newer text in tab B must remain unsent");
+  await expect(b.composer).toHaveValue("Newer text in tab B must remain unsent");
+  expect(await persistedDraft(page,"u1","c1")).toBe("Newer text in tab B must remain unsent");
+  expect(count).toBe(1);
 });

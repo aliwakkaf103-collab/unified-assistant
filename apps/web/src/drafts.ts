@@ -40,69 +40,161 @@ function purgeOtherUsers(keepUser: string) {
 }
 
 function key(id: string | null | undefined): string {
-  if (!scope) return "";
+  const slot = id || "new";
+  if (!scope || !/^[A-Za-z0-9-]+$/.test(slot)) return "";
   try {
     // A newer sign-in in another tab may have invalidated this tab's draft scope.
-    return localStorage.getItem(LAST_USER_KEY) === scope ? `${SCOPED}${scope}_${id || "new"}` : "";
+    return localStorage.getItem(LAST_USER_KEY) === scope ? `${SCOPED}${scope}_${slot}` : "";
   } catch { return ""; }
 }
 
-export function readDraft(id: string | null | undefined): string {
-  const k = key(id);
-  if (!k) return "";
-  try { return localStorage.getItem(k) || ""; } catch { return ""; }
+// Old drafts remain readable under their original key. New editors write only
+// their own revision record. A cleanup marker covers an exact revision, never
+// overwrites/removes a different tab's data, and survives page expiry.
+export type DraftSnapshot = Readonly<{ tick: number; writer: string; text: string }>;
+export type DraftMove = "moved" | "sourceChanged" | "destinationUncertain" | "cleanupUncertain";
+const empty: DraftSnapshot = { tick: 0, writer: "", text: "" };
+let revisionTick = 0;
+
+function compare(a: DraftSnapshot, b: DraftSnapshot): number {
+  return a.tick - b.tick || (a.writer < b.writer ? -1 : a.writer > b.writer ? 1 : 0);
 }
 
-export function writeDraft(id: string | null | undefined, text: string) {
-  const k = key(id);
-  if (!k) return;
+export function sameDraft(a: DraftSnapshot | null, b: DraftSnapshot | null): boolean {
+  return a !== null && b !== null && a.tick === b.tick && a.writer === b.writer && a.text === b.text;
+}
+
+function parse(raw: string | null): DraftSnapshot | null {
+  if (raw === null) return null;
   try {
-    if (text.trim()) localStorage.setItem(k, text);
-    else localStorage.removeItem(k);
-  } catch { /* storage unavailable: drafts simply don't persist */ }
+    const data = JSON.parse(raw) as Partial<DraftSnapshot> | null;
+    if (!data || !Number.isSafeInteger(data.tick) || (data.tick ?? -1) < 0 ||
+        typeof data.writer !== "string" || typeof data.text !== "string") return null;
+    return data as DraftSnapshot;
+  } catch { return null; }
 }
 
-export function removeDraft(id: string | null | undefined) {
-  const k = key(id);
-  if (!k) return;
-  try { localStorage.removeItem(k); } catch { /* storage unavailable */ }
+function inspect(id: string | null | undefined): DraftSnapshot | null {
+  const base = key(id);
+  if (!base) return null;
+  try {
+    const legacy = localStorage.getItem(base);
+    const records: DraftSnapshot[] = legacy === null ? [] : [{ ...empty, text: legacy }];
+    const clears: DraftSnapshot[] = [];
+    const prefix = `${base}|`;
+    for (let i = 0; i < localStorage.length; i++) {
+      const entry = localStorage.key(i);
+      if (!entry?.startsWith(prefix)) continue;
+      const suffix = entry.slice(prefix.length);
+      if (!suffix.startsWith("draft|") && !suffix.startsWith("clear|")) continue;
+      const row = parse(localStorage.getItem(entry));
+      if (!row) return null;
+      (suffix.startsWith("draft|") ? records : clears).push(row);
+    }
+    const visible = records.filter((row) => !clears.some((mark) => row.tick === 0 || mark.tick === 0
+      ? sameDraft(row, mark) : row.tick === mark.tick && row.writer === mark.writer)).sort(compare);
+    return visible[visible.length - 1] || empty;
+  } catch { return null; }
 }
 
-// Bind delayed work to the sign-in epoch that created it. A callback left in
-// an old component must never read or write under a later sign-in's storage key.
+function storeRevision(k: string, snapshot: DraftSnapshot): boolean {
+  const value = JSON.stringify(snapshot);
+  try {
+    localStorage.setItem(k, value);
+    return localStorage.getItem(k) === value;
+  } catch { return false; }
+}
+
+function nextSnapshot(previous: DraftSnapshot | null, writer: string, text: string): DraftSnapshot {
+  const clock = typeof performance === "undefined" ? Date.now() * 1000 : Math.floor((performance.timeOrigin + performance.now()) * 1000);
+  revisionTick = Math.max(Number.isSafeInteger(clock) ? clock : Date.now() * 1000, revisionTick + 1, (previous?.tick ?? 0) + 1);
+  return { tick: revisionTick, writer, text };
+}
+
+function newWriter(): string {
+  try { return crypto.randomUUID(); }
+  catch { return `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`; }
+}
+
+// Serialize competing structural moves between cooperating tabs. Ordinary input
+// stays synchronous and independently recoverable; a move only masks the exact
+// source revision it inspected, even if another edit lands while it is moving.
+async function withDraftMove<T>(owner: string, run: () => T): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks?.request)
+    return navigator.locks.request(`a30-draft-move:${owner}`, run);
+  return run();
+}
+
 export function captureDraftSession() {
   const epoch = scopeEpoch;
+  const owner = scope;
   const auth = captureAuthEpoch();
+  const writer = newWriter();
   const sameSession = () => Boolean(scope) && epoch === scopeEpoch && isCurrentAuthEpoch(auth);
+  const snapshot = (id: string | null | undefined) => sameSession() ? inspect(id) : null;
+  const clear = (id: string, expected: DraftSnapshot): boolean => {
+    const base = key(id);
+    if (!sameSession() || !base) return false;
+    if (expected.tick === 0 && !expected.text) return true;
+    const mark = expected.tick === 0 ? expected : { ...expected, text: "" };
+    return storeRevision(`${base}|clear|${writer}|${expected.tick}|${expected.writer}`, mark);
+  };
   return {
     isCurrent: sameSession,
-    read: (id: string | null | undefined) => sameSession() ? readDraft(id) : "",
-    write: (id: string | null | undefined, text: string) => { if (sameSession()) writeDraft(id, text); },
-    remove: (id: string | null | undefined) => { if (sameSession()) removeDraft(id); },
-    removeIfUnchanged: (id: string, expected: string) => {
-      if (!sameSession()) return;
-      const stored = key(id);
-      if (!stored) return;
-      try { if (localStorage.getItem(stored) === expected) localStorage.removeItem(stored); }
-      catch { /* unverified or unavailable storage is not safe to clear */ }
+    read: (id: string | null | undefined) => snapshot(id)?.text ?? "",
+    snapshot,
+    write: (id: string | null | undefined, text: string): DraftSnapshot | null => {
+      const base = key(id);
+      if (!sameSession() || !base) return null;
+      const record = nextSnapshot(inspect(id), writer, text);
+      return storeRevision(`${base}|draft|${writer}`, record) ? record : null;
     },
-    moveNewDraft: (id: string, expected: string) => {
-      if (!sameSession() || !/^[A-Za-z0-9-]+$/.test(id) || id === "new") return false;
-      const from = key("new"), to = key(id);
-      if (!expected.trim()) return !readDraft(id); // attachment-only: no text to migrate
-      if (!from || !to) return false;
+    removeIfUnchanged: (id: string, expected: DraftSnapshot) => {
+      if (!sameDraft(snapshot(id), expected)) return false;
+      // Retains newer revisions even if they arrive after the compare. No
+      // read-then-delete of a shared record, and uncertain writes are preserved.
+      if (expected.tick === 0 && !expected.text) return true;
+      const latest = clear(id, expected) ? snapshot(id) : null;
+      return latest !== null && !sameDraft(latest, expected) && !latest.text;
+    },
+    recoverExact: (id: string, expected: DraftSnapshot): DraftSnapshot | null => {
+      const base = key(id);
+      if (!sameSession() || !base || !expected.text) return null;
       try {
-        const existing = localStorage.getItem(to);
-        if (existing !== null && existing !== expected) return false;
-        if (existing !== expected) localStorage.setItem(to, expected);
-        // Quota errors, dropped writes and conflicting snapshots must not erase
-        // the recoverable source. localStorage does not give us a cross-tab CAS.
-        if (!sameSession() || localStorage.getItem(to) !== expected) return false;
-        if (localStorage.getItem(from) === expected) {
-          try { localStorage.removeItem(from); } catch { /* confirmed destination beats destructive cleanup */ }
+        if (expected.tick === 0 && localStorage.getItem(base) === expected.text) return expected;
+        for (let i = 0; i < localStorage.length; i++) {
+          const stored = localStorage.key(i);
+          if (stored?.startsWith(`${base}|draft|`) && sameDraft(parse(localStorage.getItem(stored)), expected)) return expected;
         }
-        return true;
-      } catch { return false; }
+        return null;
+      } catch { return null; }
+    },
+    pruneAcknowledgedCopy: (id: string, expected: DraftSnapshot) => {
+      const base = key(id);
+      if (!sameSession() || !base) return;
+      const owned = `${base}|draft|${writer}`;
+      try {
+        if (sameDraft(parse(localStorage.getItem(owned)), expected)) localStorage.removeItem(owned);
+      } catch { /* keep a recoverable copy rather than retry uncertain cleanup */ }
+    },
+    moveNewDraft: async (id: string, expected: DraftSnapshot, stillOwns: () => boolean): Promise<DraftMove> => {
+      if (!/^[A-Za-z0-9-]+$/.test(id) || id === "new") return "destinationUncertain";
+      try {
+        return await withDraftMove(owner, () => {
+          if (!stillOwns() || !sameDraft(snapshot("new"), expected)) return "sourceChanged";
+          const base = key(id), other = snapshot(id);
+          if (!base || !other || other.text) return "destinationUncertain";
+          if (!expected.text.trim()) return "moved";
+          // Keep the copied revision's order. A later independent destination
+          // edit still wins, even if its journal became visible after this write.
+          if (!storeRevision(`${base}|draft|${writer}`, expected) || !sameDraft(snapshot(id), expected))
+            return "destinationUncertain";
+          if (!stillOwns() || !sameDraft(snapshot("new"), expected)) return "cleanupUncertain";
+          if (!clear("new", expected) || !sameDraft(snapshot("new"), empty) || !sameDraft(snapshot(id), expected))
+            return "cleanupUncertain";
+          return "moved";
+        });
+      } catch { return "destinationUncertain"; }
     },
   };
 }

@@ -1212,6 +1212,42 @@ a {
   100% { box-shadow: none; border-color: var(--border); }
 }
 
+.draft-recovery-panel {
+  padding: 8px 12px;
+  margin: 0 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--tint-info);
+}
+.draft-recovery-panel p { margin: 4px 0; }
+.draft-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.draft-recovery-actions .btn { padding: 4px 8px; }
+.draft-recovery-alert {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--tint-danger);
+}
+.draft-copy-review {
+  max-height: 11rem;
+  overflow: auto;
+  padding: 8px 12px;
+  margin-top: 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.draft-copy-review p {
+  margin: 4px 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .conv-composer {
   display: flex;
   gap: 8px;

@@ -19,7 +19,7 @@ import { TtsPlayButton } from "../voice/TtsPlayButton";
 import { FEATURE_SOON } from "../featureAvailability";
 import { localizeDigits, relativeTime } from "./CoreScreens";
 import type { TranslationKey } from "../i18n/translations";
-import { captureDraftSession } from "../drafts";
+import { captureDraftSession, sameDraft, type DraftMove, type DraftSnapshot } from "../drafts";
 import { AttachButton } from "../attachments/AttachButton";
 import { AttachmentChips } from "../attachments/AttachmentChips";
 import { IconSearch } from "../components/icons";
@@ -400,8 +400,10 @@ export function ConversationsScreen({
   const [messages, setMessages] = useState<Row[]>([]);
   const [messagesError, setMessagesError] = useState(false);
   const [draftSession] = useState(captureDraftSession);
-  const [content, setContent] = useState(() => draftSession.read("new"));
+  const [firstDraft] = useState(() => draftSession.snapshot("new"));
+  const [content, setContent] = useState(() => firstDraft?.text ?? "");
   const contentRef = useRef(content);
+  const draftSnapshotRef = useRef<DraftSnapshot | null>(firstDraft);
   const draftConvRef = useRef<string>("new");
   function updateComposer(next: string | ((previous: string) => string), edited = true) {
     if (!mounted.current || !draftSession.isCurrent()) return;
@@ -411,14 +413,20 @@ export function ConversationsScreen({
     contentRef.current = text;
     // Preserve the last valid edit before a different tab can invalidate this
     // generation. A delayed cleanup must not resurrect or overwrite it.
-    if (edited) draftSession.write(draftConvRef.current, text);
+    if (edited) draftSnapshotRef.current = draftSession.write(draftConvRef.current, text);
     setContent(text);
   }
   const [sending, setSending] = useState(false);
   const sendingOrigin = useRef<{ project: string; id: string } | null>(null);
   const sendingHere = sending && sendingOrigin.current?.project === projectId &&
     sendingOrigin.current?.id === (selectedId || "new");
-  const [pendingAtts, setPendingAtts] = useState<PendingAttachment[]>([]);
+  const [pendingAtts, setPendingAttachmentState] = useState<PendingAttachment[]>([]);
+  const pendingAttsRef = useRef<PendingAttachment[]>([]);
+  function setPendingAtts(change: (current: PendingAttachment[]) => PendingAttachment[]) {
+    const next = change(pendingAttsRef.current);
+    pendingAttsRef.current = next;
+    setPendingAttachmentState(next);
+  }
   const [dropActive, setDropActive] = useState(false);
   const dragDepthRef = useRef(0);
   const [voiceAutoplayId, setVoiceAutoplayId] = useState<string | null>(null);
@@ -469,18 +477,20 @@ export function ConversationsScreen({
   const [fullTimeMsgs, setFullTimeMsgs] = useState<Set<string>>(new Set());
   type FailedSend = { text: string; attachments: Record<string, unknown>[] };
   const [failedSends, setFailedSends] = useState<Record<string, FailedSend>>({});
-  const [unsentCreatedChats, setUnsentCreatedChats] = useState<Record<string, string>>({});
-  const emptyCreatedId = unsentCreatedChats[projectId];
-  function dismissEmptyCreated(project: string) {
+  const [unsentCreatedChats, setUnsentCreatedChats] = useState<Record<string, { id: string; reason: DraftMove; attempted: DraftSnapshot }>>({});
+  const emptyCreated = unsentCreatedChats[projectId];
+  const [draftRecovery, setDraftRecovery] = useState<{ project: string; id: string; source: string | null; destination: string | null } | null>(null);
+  function dismissEmptyCreated(project: string, id: string) {
     setUnsentCreatedChats((old) => {
+      if (old[project]?.id !== id) return old;
       const next = { ...old };
       delete next[project];
       return next;
     });
   }
-  function showEmptyCreated(project: string, id: string) {
+  function showEmptyCreated(project: string, id: string, reason: DraftMove, attempted: DraftSnapshot) {
     if (!mounted.current || !draftSession.isCurrent() || !/^[A-Za-z0-9-]+$/.test(id) || id === "new") return;
-    setUnsentCreatedChats((old) => ({ ...old, [project]: id }));
+    setUnsentCreatedChats((old) => ({ ...old, [project]: { id, reason, attempted } }));
     void onReload().catch(() => {});
   }
   const failedKey = (project: string, id: string) => JSON.stringify([project, id]);
@@ -497,6 +507,7 @@ export function ConversationsScreen({
   }
   const captureEditor = () => ({
     project: projectRef.current, id: draftConvRef.current, generation: editorEpoch.current, revision: editorRevision.current,
+    draft: draftSnapshotRef.current, temporaryDraft: null as DraftSnapshot | null,
   });
   function ownsEditor(origin: ReturnType<typeof captureEditor>, exactText = false) {
     return mounted.current && draftSession.isCurrent() && viewRef.current === "chat" &&
@@ -625,19 +636,31 @@ export function ConversationsScreen({
       return [];
     });
     draftConvRef.current = next;
-    updateComposer(draftFor(next), false);
+    const nextDraft = draftSession.snapshot(next);
+    draftSnapshotRef.current = nextDraft;
+    updateComposer(nextDraft?.text ?? "", false);
   }
 
   function saveDraft() {
     setDraftsVersion((v) => v + 1);
   }
 
-  function draftFor(id: string): string {
-    return draftSession.read(id);
-  }
-
-  function clearDraft(id: string, submittedSnapshot: string) {
-    draftSession.removeIfUnchanged(id, submittedSnapshot);
+  function finishSubmittedDraft(origin: ReturnType<typeof captureEditor>, sent: boolean) {
+    if (!origin.draft || !draftSession.removeIfUnchanged(origin.id, origin.draft)) {
+      const latest = draftSession.snapshot(origin.id);
+      if (latest && !sameDraft(latest, origin.draft)) {
+        draftSnapshotRef.current = latest;
+        updateComposer(latest.text, false);
+        if (latest.text) setError(t("checkLatestDraftBeforeSending"));
+      } else setError(t("checkUnsentDraftCopies"));
+      return;
+    }
+    if (sent) {
+      draftSession.pruneAcknowledgedCopy(origin.id, origin.draft);
+      if (origin.temporaryDraft) draftSession.pruneAcknowledgedCopy("new", origin.temporaryDraft);
+    }
+    draftSnapshotRef.current = draftSession.snapshot(origin.id);
+    updateComposer("", false);
     setDraftsVersion((v) => v + 1);
   }
 
@@ -1117,7 +1140,7 @@ export function ConversationsScreen({
   }
 
   function addAttachmentFiles(files: File[]) {
-    const imageCount = pendingAtts.filter((p) => p.kind === "image").length;
+    const imageCount = pendingAttsRef.current.filter((p) => p.kind === "image").length;
     let imagesSeen = imageCount;
     for (const file of files) {
       const kind = classifyFile(file);
@@ -1174,7 +1197,7 @@ export function ConversationsScreen({
   }
 
   function retryPending(localId: string) {
-    const p = pendingAtts.find((x) => x.localId === localId);
+    const p = pendingAttsRef.current.find((x) => x.localId === localId);
     if (!p || p.status !== "error") return;
     updatePending(localId, { status: "uploading" });
     uploadPending(p);
@@ -1184,8 +1207,8 @@ export function ConversationsScreen({
     e.preventDefault();
     const submittedSnapshot = contentRef.current;
     const text = submittedSnapshot.trim();
-    const readyAtts = pendingAtts.filter((p) => p.status === "ready");
-    const anyUploading = pendingAtts.some((p) => p.status === "uploading");
+    const readyAtts = pendingAttsRef.current.filter((p) => p.status === "ready");
+    const anyUploading = pendingAttsRef.current.some((p) => p.status === "uploading");
     const origin = captureEditor();
     if ((!text && !readyAtts.length) || !projectId || sendingOrigin.current || anyUploading || !ownsEditor(origin)) return;
     const sentViaVoice = voiceDraftRef.current;
@@ -1207,10 +1230,7 @@ export function ConversationsScreen({
         readyAtts.forEach((attachment) => { if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl); });
         setPendingAtts((current) => current.filter((attachment) => !consumed.has(attachment.localId)));
       }
-      if (ownsEditor(origin, true) && (text || outcome === "sent")) {
-        updateComposer("", false);
-        clearDraft(origin.id, submittedSnapshot);
-      }
+      if (ownsEditor(origin, true) && (text || outcome === "sent")) finishSubmittedDraft(origin, outcome === "sent");
     } finally {
       sendingOrigin.current = null;
       if (mounted.current && draftSession.isCurrent()) setSending(false);
@@ -1224,14 +1244,27 @@ export function ConversationsScreen({
   ): Promise<"sent" | "failed" | "abandoned"> {
     try {
       if (!ownsEditor(origin, true)) return "abandoned";
+      if (!origin.draft || !sameDraft(draftSession.snapshot(origin.id), origin.draft)) {
+        setError(t("checkLatestDraftBeforeSending"));
+        return "abandoned";
+      }
       if (origin.id === "new") {
         const created = await apiFetch<{ id: string }>("/conversations", { method: "POST", body: JSON.stringify({ project_id: origin.project }) });
-        if (!ownsEditor(origin, true) || !draftSession.moveNewDraft(created.id, contentRef.current)) {
-          showEmptyCreated(origin.project, created.id);
+        const movingDraft = origin.draft;
+        const result = await draftSession.moveNewDraft(created.id, movingDraft, () => ownsEditor(origin, true));
+        const assignedDraft = draftSession.snapshot(created.id);
+        const movedTextVerified = movingDraft.text.trim()
+          ? sameDraft(assignedDraft, movingDraft) && sameDraft(draftSession.snapshot("new"), { tick: 0, writer: "", text: "" })
+          : assignedDraft?.text === "" && sameDraft(draftSession.snapshot("new"), movingDraft);
+        if (result !== "moved" || !ownsEditor(origin, true) || !movedTextVerified) {
+          showEmptyCreated(origin.project, created.id, result === "moved" ? "cleanupUncertain" : result, movingDraft);
           return "abandoned";
         }
         origin.id = created.id;
+        origin.temporaryDraft = movingDraft;
+        origin.draft = assignedDraft;
         draftConvRef.current = origin.id;
+        draftSnapshotRef.current = assignedDraft;
         setSelectedId(origin.id);
       }
       const id = origin.id;
@@ -1270,7 +1303,6 @@ export function ConversationsScreen({
     const origin = captureEditor();
     if (!failedSend || sendingOrigin.current || !ownsEditor(origin)) return;
     const initialId = origin.id;
-    const submittedSnapshot = contentRef.current;
     sendingOrigin.current = origin;
     setSending(true);
     setError(null);
@@ -1280,10 +1312,8 @@ export function ConversationsScreen({
       if (outcome === "abandoned") return;
       if (origin.id !== initialId) rememberFailure(origin.project, initialId, null);
       rememberFailure(origin.project, origin.id, outcome === "failed" ? failedSend : null);
-      if (outcome === "sent" && ownsEditor(origin, true) && contentRef.current.trim() === failedSend.text.trim()) {
-        updateComposer("", false);
-        clearDraft(origin.id, submittedSnapshot);
-      }
+      if (outcome === "sent" && ownsEditor(origin, true) && contentRef.current.trim() === failedSend.text.trim())
+        finishSubmittedDraft(origin, outcome === "sent");
     } finally {
       sendingOrigin.current = null;
       if (mounted.current && draftSession.isCurrent()) setSending(false);
@@ -1351,13 +1381,82 @@ export function ConversationsScreen({
   const current = conversations.find((c) => String(c.id) === selectedId);
   const currentTitle = selectedId ? String(current?.title || t("newChat")) : t("newChat");
 
-  const canOpenEmptyCreated = !contentRef.current.trim() || draftSession.read(draftConvRef.current) === contentRef.current;
+  const openingEmptyCreated = useRef(false);
+  async function openEmptyCreated(id: string) {
+    const origin = captureEditor();
+    if (!mounted.current || !draftSession.isCurrent() || sendingOrigin.current || openingEmptyCreated.current) return;
+    const nothingLost = () => !sendingOrigin.current && pendingAttsRef.current.length === 0 &&
+      sameDraft(draftSession.snapshot(draftConvRef.current), draftSnapshotRef.current);
+    const refuseIfUnsafe = () => {
+      if (nothingLost()) return false;
+      setError(t("keepUnsentBeforeOpening"));
+      return true;
+    };
+    if (refuseIfUnsafe()) return;
+    openingEmptyCreated.current = true;
+    const seq = ++openSeqRef.current;
+    try {
+      const loaded = await loadMessages(id);
+      if (seq !== openSeqRef.current || !mounted.current || !draftSession.isCurrent() || projectRef.current !== origin.project ||
+          draftConvRef.current !== origin.id || editorEpoch.current !== origin.generation) return;
+      if (editorRevision.current !== origin.revision || refuseIfUnsafe()) {
+        setError(t("keepUnsentBeforeOpening"));
+        return;
+      }
+      setError(null);
+      forceScrollRef.current = true;
+      swapDraft(id);
+      setSelectedId(id);
+      setMessages(loaded);
+      setMessagesError(false);
+      setUnreadDividerId(null);
+      setRenameTarget(null);
+      setHighlightId(null);
+      setView("chat");
+      dismissEmptyCreated(origin.project, id);
+      focusComposer();
+    } catch (err) {
+      if (seq === openSeqRef.current && mounted.current && draftSession.isCurrent() && projectRef.current === origin.project)
+        setError(friendlyError(err));
+    } finally {
+      openingEmptyCreated.current = false;
+    }
+  }
+
+  const visibleDraftRecovery = draftRecovery && emptyCreated?.id === draftRecovery.id &&
+    projectId === draftRecovery.project && draftSession.isCurrent() ? draftRecovery : null;
+
+  function reviewSavedDraftCopies() {
+    if (!emptyCreated || !draftSession.isCurrent() || projectRef.current !== projectId) return;
+    if (visibleDraftRecovery) { setDraftRecovery(null); return; }
+    const source = draftSession.snapshot("new")?.text || draftSession.recoverExact("new", emptyCreated.attempted)?.text || null;
+    const destination = draftSession.snapshot(emptyCreated.id)?.text || draftSession.recoverExact(emptyCreated.id, emptyCreated.attempted)?.text || null;
+    setDraftRecovery({ project: projectId, id: emptyCreated.id, source, destination });
+  }
+
   const banner = (
     <>
-      {emptyCreatedId && <StateBanner tone="info" message={t("emptyChatCreatedUnsent")}
-        onRetry={canOpenEmptyCreated ? () => { dismissEmptyCreated(projectId); void openConversation(emptyCreatedId); } : undefined}
-        retryLabel={t("openEmptyChat")} onDismiss={() => dismissEmptyCreated(projectId)} dismissLabel={t("dismissBanner")} />}
-      {error && <StateBanner tone="error" message={error} onDismiss={() => setError(null)} dismissLabel={t("dismissBanner")} />}
+      {emptyCreated && <div className="draft-recovery-panel">
+        <div role="status" aria-live="polite">
+          <strong>{t("emptyChatCreatedUnsent")}</strong>
+          {emptyCreated.reason === "destinationUncertain" && <p>{t("checkUnconfirmedDestination")}</p>}
+          {emptyCreated.reason === "cleanupUncertain" && <p>{t("checkUnsentDraftCopies")}</p>}
+        </div>
+        <div className="draft-recovery-actions">
+          <Button variant="secondary" onClick={() => { void openEmptyCreated(emptyCreated.id); }}>{t("openEmptyChat")}</Button>
+          {emptyCreated.reason === "cleanupUncertain" &&
+            <Button variant="secondary" aria-expanded={Boolean(visibleDraftRecovery)} onClick={reviewSavedDraftCopies}>{t("reviewDraftCopies")}</Button>}
+          <Button variant="secondary" aria-label={t("dismissBanner")} onClick={() => dismissEmptyCreated(projectId, emptyCreated.id)}>×</Button>
+        </div>
+        {error && <p role="alert" className="draft-recovery-alert">{error}</p>}
+        {visibleDraftRecovery && <section aria-label={t("reviewDraftCopies")} className="draft-copy-review">
+          <strong>{t("originalSavedDraftCopy")}</strong>
+          <p dir="auto">{visibleDraftRecovery.source ?? t("unverifiedDraftCopy")}</p>
+          <strong>{t("newChatSavedDraftCopy")}</strong>
+          <p dir="auto">{visibleDraftRecovery.destination ?? t("unverifiedDraftCopy")}</p>
+        </section>}
+      </div>}
+      {!emptyCreated && error && <StateBanner tone="error" message={error} onDismiss={() => setError(null)} dismissLabel={t("dismissBanner")} />}
       {!projectId && <StateBanner tone="info" message={t("selectProjectFirst")} />}
     </>
   );

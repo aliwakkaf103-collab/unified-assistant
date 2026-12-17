@@ -12,7 +12,10 @@ const store = new Map<string, string>();
   },
 } as Storage;
 
-import { captureDraftSession, purgeDrafts, readDraft, removeDraft, setDraftScope, writeDraft } from "./drafts";
+import { captureDraftSession, purgeDrafts, setDraftScope } from "./drafts";
+
+const readDraft = (id: string) => captureDraftSession().read(id);
+const writeDraft = (id: string, text: string) => captureDraftSession().write(id, text);
 
 describe("drafts (per-user scoped localStorage)", () => {
   beforeEach(() => {
@@ -26,7 +29,7 @@ describe("drafts (per-user scoped localStorage)", () => {
     setDraftScope("user-a");
     writeDraft("c1", "مرحبا");
     expect(readDraft("c1")).toBe("مرحبا");
-    expect(store.get("a30_conv_draft_u_user-a_c1")).toBe("مرحبا");
+    expect([...store.entries()].some(([key, value]) => key.startsWith("a30_conv_draft_u_user-a_c1|draft|") && value.includes("مرحبا"))).toBe(true);
   });
 
   it("reads and writes nothing without a known user", () => {
@@ -47,29 +50,32 @@ describe("drafts (per-user scoped localStorage)", () => {
     setDraftScope("user-a");
     writeDraft("c1", "private to A");
     setDraftScope("user-b");
-    expect(store.get("a30_conv_draft_u_user-a_c1")).toBeUndefined();
+    expect([...store.keys()].some((key) => key.startsWith("a30_conv_draft_u_user-a_c1"))).toBe(false);
     expect(readDraft("c1")).toBe(""); // user-b has no draft here
   });
 
   it("sanitizes the user id in the storage key", () => {
     setDraftScope("us er/../x");
     writeDraft("c1", "hi");
-    expect(store.get("a30_conv_draft_u_userx_c1")).toBe("hi");
+    expect([...store.entries()].some(([key, value]) => key.startsWith("a30_conv_draft_u_userx_c1|draft|") && value.includes("hi"))).toBe(true);
   });
 
-  it("writeDraft with blank text removes the entry", () => {
+  it("a blank edit wins without exposing an older revision", () => {
     setDraftScope("user-a");
-    writeDraft("c1", "something");
-    writeDraft("c1", "   ");
+    const first = captureDraftSession(), second = captureDraftSession();
+    first.write("c1", "something");
+    second.write("c1", "");
     expect(readDraft("c1")).toBe("");
-    expect(store.get("a30_conv_draft_u_user-a_c1")).toBeUndefined();
   });
 
-  it("removeDraft deletes only the named conversation's draft", () => {
+  it("still reads legacy text and consumes only the named conversation", () => {
     setDraftScope("user-a");
-    writeDraft("c1", "one");
-    writeDraft("c2", "two");
-    removeDraft("c1");
+    store.set("a30_conv_draft_u_user-a_c1", "legacy one");
+    const editor = captureDraftSession();
+    editor.write("c2", "two");
+    const first = editor.snapshot("c1")!;
+    expect(first.text).toBe("legacy one");
+    expect(editor.removeIfUnchanged("c1", first)).toBe(true);
     expect(readDraft("c1")).toBe("");
     expect(readDraft("c2")).toBe("two");
   });
@@ -85,56 +91,108 @@ describe("drafts (per-user scoped localStorage)", () => {
     expect(readDraft("c1")).toBe("");
   });
 
-  it("moves only the expected temporary snapshot and cannot clear a newer edit", () => {
+  it("moves the exact temporary revision and cannot clear a newer edit", async () => {
     setDraftScope("user-a");
-    const editor = captureDraftSession();
-    editor.write("new", "first tab");
-    expect(editor.moveNewDraft("c1", "first tab")).toBe(true);
+    const editor = captureDraftSession(), second = captureDraftSession();
+    const first = editor.write("new", "first tab")!;
+    expect(await editor.moveNewDraft("c1", first, () => true)).toBe("moved");
     expect(editor.read("new")).toBe("");
     expect(editor.read("c1")).toBe("first tab");
-    editor.write("c1", "newer draft");
-    editor.removeIfUnchanged("c1", "first tab");
-    expect(editor.read("c1")).toBe("newer draft");
-    expect(editor.moveNewDraft("c1", "third draft")).toBe(false);
+    second.write("c1", "newer draft");
+    expect(editor.removeIfUnchanged("c1", first)).toBe(false);
     expect(editor.read("c1")).toBe("newer draft");
   });
 
-  it("keeps a newer separate temporary snapshot during migration", () => {
+  it("rejects a changed source revision without creating a destination copy", async () => {
     setDraftScope("user-a");
-    const editor = captureDraftSession();
-    editor.write("new", "newest separate input");
-    expect(editor.moveNewDraft("c1", "original in-flight snapshot")).toBe(true);
-    expect(editor.read("new")).toBe("newest separate input");
-    expect(editor.read("c1")).toBe("original in-flight snapshot");
+    const editor = captureDraftSession(), second = captureDraftSession();
+    const first = editor.write("new", "same typed characters")!;
+    second.write("new", "same typed characters"); // different revision, exact same text
+    expect(await editor.moveNewDraft("c1", first, () => true)).toBe("sourceChanged");
+    expect(editor.read("new")).toBe("same typed characters");
+    expect(editor.read("c1")).toBe("");
   });
 
-  it.each(["throws", "discards"])("keeps the source when a destination write %s", (failure) => {
+  it.each(["throws", "discards"])("keeps the source when a destination write %s", async (failure) => {
     setDraftScope("user-a");
     const editor = captureDraftSession();
-    editor.write("new", "still unsent");
+    const expected = editor.write("new", "still unsent")!;
     const realSet = localStorage.setItem;
     const replace = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
-      if (key === "a30_conv_draft_u_user-a_c1") {
+      if (key.startsWith("a30_conv_draft_u_user-a_c1|draft|")) {
         if (failure === "throws") throw new DOMException("fixture", "QuotaExceededError");
         return;
       }
       realSet(key, value);
     });
     try {
-      expect(editor.moveNewDraft("c1", "still unsent")).toBe(false);
+      expect(await editor.moveNewDraft("c1", expected, () => true)).toBe("destinationUncertain");
       expect(editor.read("new")).toBe("still unsent");
       expect(editor.read("c1")).toBe("");
     } finally { replace.mockRestore(); }
   });
 
-  it("will not read, write or delete through a delayed callback from an old login", () => {
+  it("preserves the original when a written destination cannot be read back", async () => {
+    setDraftScope("user-a");
+    const editor = captureDraftSession();
+    const expected = editor.write("new", "original verified draft")!;
+    const realGet = localStorage.getItem;
+    const replace = vi.spyOn(localStorage, "getItem").mockImplementation((key) => {
+      if (key.startsWith("a30_conv_draft_u_user-a_c1|draft|") && realGet(key)) throw new Error("fixture read failure");
+      return realGet(key);
+    });
+    try {
+      expect(await editor.moveNewDraft("c1", expected, () => true)).toBe("destinationUncertain");
+      expect(editor.read("new")).toBe("original verified draft");
+      expect([...store.keys()].some(key => key.includes("_new|clear|"))).toBe(false);
+    } finally { replace.mockRestore(); }
+    expect(editor.read("c1")).toBe("original verified draft"); // unconfirmed copy was not erased
+  });
+
+  it("keeps two distinct recoverable copies if a tab edits during a failed cleanup", async () => {
+    setDraftScope("user-a");
+    const editor = captureDraftSession(), second = captureDraftSession();
+    const expected = editor.write("new", "confirmed destination copy")!;
+    const realSet = localStorage.setItem;
+    const replace = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key.startsWith("a30_conv_draft_u_user-a_new|clear|")) {
+        second.write("new", "newer original copy");
+        throw new DOMException("fixture cleanup failure", "QuotaExceededError");
+      }
+      realSet(key, value);
+    });
+    try {
+      expect(await editor.moveNewDraft("c1", expected, () => true)).toBe("cleanupUncertain");
+      expect(editor.read("new")).toBe("newer original copy");
+      expect(editor.read("c1")).toBe("confirmed destination copy");
+    } finally { replace.mockRestore(); }
+  });
+
+  it("cannot clobber a separate edit interleaved with a successful cleanup marker", () => {
+    setDraftScope("user-a");
+    const editor = captureDraftSession(), second = captureDraftSession();
+    const expected = editor.write("c1", "sent snapshot")!;
+    const realSet = localStorage.setItem;
+    const replace = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key.startsWith("a30_conv_draft_u_user-a_c1|clear|")) second.write("c1", "newer durable edit");
+      realSet(key, value);
+    });
+    try {
+      expect(editor.removeIfUnchanged("c1", expected)).toBe(false);
+      expect(editor.read("c1")).toBe("newer durable edit");
+      expect([...store.values()].some((raw) => raw.includes("newer durable edit"))).toBe(true);
+    } finally { replace.mockRestore(); }
+  });
+
+  it("will not read, write or hide through a delayed callback from an old login", () => {
     setDraftScope("user-a");
     const oldComposer = captureDraftSession();
+    const before = oldComposer.write("new", "old user A")!;
     setDraftScope("user-b");
     writeDraft("new", "B's draft");
     oldComposer.write("new", "A's draft");
     expect(oldComposer.read("new")).toBe("");
-    oldComposer.remove("new");
+    expect(oldComposer.removeIfUnchanged("new", before)).toBe(false);
     expect(readDraft("new")).toBe("B's draft");
   });
 
@@ -142,10 +200,10 @@ describe("drafts (per-user scoped localStorage)", () => {
     setDraftScope("user-a");
     const oldTab = captureDraftSession();
     oldTab.write("new", "A's draft");
-    store.delete("a30_conv_draft_u_user-a_new");
+    for (const key of store.keys()) if (key.startsWith("a30_conv_draft_u_user-a_new")) store.delete(key);
     store.set("a30_draft_last_user", "user-b");
     oldTab.write("new", "A's stale draft");
-    expect(store.get("a30_conv_draft_u_user-a_new")).toBeUndefined();
+    expect([...store.keys()].some((key) => key.startsWith("a30_conv_draft_u_user-a_new"))).toBe(false);
   });
 
 });
