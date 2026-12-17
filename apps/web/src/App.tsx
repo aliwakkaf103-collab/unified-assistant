@@ -17,8 +17,8 @@ import { PwaInstallPrompt } from "./pwa/InstallPrompt";
 import { TranslationKey } from "./i18n/translations";
 import { qaItems, qaMode } from "./qaPreview";
 import { SCREEN_TITLE_KEY, documentTitleFor } from "./screenTitle";
-import { flushCurrentDraft, purgeDrafts, setDraftScope } from "./drafts";
-import { AUTH_EPOCH_KEY, advanceAuthEpoch, captureAuthEpoch, isCurrentAuthEpoch } from "./api/authEpoch";
+import { purgeDrafts, setDraftScope } from "./drafts";
+import { AUTH_EPOCH_KEY, BROWSER_AUTH_COOKIE, advanceAuthEpoch, captureAuthEpoch, isCurrentAuthEpoch } from "./api/authEpoch";
 import { SW_UPDATE_EVENT } from "./pwa/registerServiceWorker";
 import { clearShellCaches, readLastReload, shouldAutoReload, stampReload } from "./pwa/autoUpdate";
 import { useViewportHeightVars } from "./viewportHeight";
@@ -140,8 +140,7 @@ function DashboardApp() {
   const screenRef = useRef<ScreenId>(screen);
   screenRef.current = screen;
 
-  const clearAccountView = useCallback((preserveDraft: boolean) => {
-    if (preserveDraft) flushCurrentDraft();
+  const clearAccountView = useCallback(() => {
     const old = document.getElementById("a30-verified-account");
     if (old) { old.hidden = true; old.style.display = "none"; }
     advanceAuthEpoch();
@@ -382,20 +381,21 @@ function DashboardApp() {
   useEffect(() => {
     const onExpired = () => {
       const wasVerified = meEpoch.current && isCurrentAuthEpoch(meEpoch.current);
-      clearAccountView(true);
+      clearAccountView();
       if (wasVerified) advanceAuthEpoch(true);
       clearSessionHint();
       setSessionExpired(true);
       setAuthenticated(false);
       setCheckingSession(false);
     };
-    const revalidate = async (preserveDraft: boolean) => {
-      clearAccountView(preserveDraft);
+    const revalidate = async () => {
+      clearAccountView();
       const epoch = captureAuthEpoch();
       setCheckingSession(true);
       setAuthenticated(false);
+      const timeout = bootTimeoutSignal();
       try {
-        const identity = await apiFetch<Record<string, unknown>>("/me", undefined, false);
+        const identity = await apiFetch<Record<string, unknown>>("/me", { signal: timeout.signal }, false);
         if (!isCurrentAuthEpoch(epoch)) return;
         if (!validUserId(identity)) throw new Error("Unverified /me identity");
         meEpoch.current = epoch;
@@ -405,36 +405,44 @@ function DashboardApp() {
       } catch (err) {
         if (isCurrentAuthEpoch(epoch) && (!(err instanceof ApiClientError) || err.status !== 401)) setBootFailed(true);
       } finally {
+        timeout.clear();
         if (isCurrentAuthEpoch(epoch)) setCheckingSession(false);
       }
     };
     const onStorage = (event: StorageEvent) => {
-      if (event.key === AUTH_EPOCH_KEY || event.key === null) void revalidate(false);
+      if (event.key === AUTH_EPOCH_KEY || event.key === null) void revalidate();
+    };
+    const cookieEvents = typeof cookieStore !== "undefined" ? cookieStore : null;
+    const onCookieChange = (event: CookieChangeEvent) => {
+      const verified = meEpoch.current;
+      if (verified && !isCurrentAuthEpoch(verified) &&
+          [...event.changed, ...event.deleted].some((cookie) => cookie.name === BROWSER_AUTH_COOKIE)) void revalidate();
     };
     const onPageHide = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
-      flushCurrentDraft();
       const old = document.getElementById("a30-verified-account");
       if (old) { old.hidden = true; old.style.display = "none"; }
       // Freeze old callbacks before the browser parks this document in BFCache.
       advanceAuthEpoch();
       setDraftScope("");
     };
-    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) void revalidate(false); };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) void revalidate(); };
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
     window.addEventListener("storage", onStorage);
+    cookieEvents?.addEventListener("change", onCookieChange);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
     return () => {
       window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
       window.removeEventListener("storage", onStorage);
+      cookieEvents?.removeEventListener("change", onCookieChange);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
     };
   }, [clearAccountView]);
 
   async function handleLogout() {
-    clearAccountView(true);
+    clearAccountView();
     setCheckingSession(true);
     setAuthenticated(false);
     try {
@@ -465,9 +473,8 @@ function DashboardApp() {
       <Button disabled={setupSignOut === "busy"} onClick={async () => {
         setSetupSignOut("busy");
         try {
-          flushCurrentDraft();
           await apiFetch("/auth/logout", { method: "POST" });
-          clearAccountView(false);
+          clearAccountView();
           setAuthenticated(false);
           setSetupSignOut("idle");
         } catch { setSetupSignOut("error"); }
@@ -483,7 +490,7 @@ function DashboardApp() {
   if (!authenticated && bootFailed) return <BootRetry onRetry={() => window.location.reload()} />;
 
   if (!authenticated) {
-    return <AuthScreen sessionExpired={sessionExpired} onAuthenticated={() => { clearAccountView(false); setSessionExpired(false); setAuthenticated(true); }} />;
+    return <AuthScreen sessionExpired={sessionExpired} onAuthenticated={() => { clearAccountView(); setSessionExpired(false); setAuthenticated(true); }} />;
   }
 
   // No signed-in content is rendered while account identity is unknown or stale.

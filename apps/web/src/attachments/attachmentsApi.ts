@@ -132,7 +132,7 @@ export type UploadedChatImage = {
   size: number;
 };
 
-export async function uploadChatImage(file: File): Promise<UploadedChatImage> {
+export async function uploadChatImage(file: File, maySend = () => true): Promise<UploadedChatImage> {
   // Downscale is best-effort: if the browser can't decode the image we send
   // the original (the server enforces its own caps either way).
   let blob: Blob = file;
@@ -146,6 +146,7 @@ export async function uploadChatImage(file: File): Promise<UploadedChatImage> {
     throw new Error("image_too_large");
   }
   const data_base64 = await fileToBase64(blob);
+  if (!maySend()) throw new Error("attachment_owner_changed");
   return apiFetch<UploadedChatImage>("/chat/attachments", {
     method: "POST",
     body: JSON.stringify({ filename: file.name, mime_type, data_base64 }),
@@ -155,8 +156,10 @@ export async function uploadChatImage(file: File): Promise<UploadedChatImage> {
 export async function uploadDocumentAttachment(
   projectId: string | null,
   file: File,
+  maySend = () => true,
 ): Promise<{ document_id: string; status: string }> {
   const content_base64 = await fileToBase64(file);
+  if (!maySend()) throw new Error("attachment_owner_changed");
   return apiFetch<{ document_id: string; status: string }>("/documents/upload", {
     method: "POST",
     body: JSON.stringify({

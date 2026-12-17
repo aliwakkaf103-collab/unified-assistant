@@ -42,7 +42,7 @@ describe("B049 no data refetch on focus", () => {
     }
     expect(convSrc).not.toMatch(/addEventListener\(\s*["']pageshow["']/);
     expect(appSrc).toContain('addEventListener("pageshow", onPageShow)');
-    expect(appSrc).toContain("if (event.persisted) void revalidate(false)");
+    expect(appSrc).toContain("if (event.persisted) void revalidate()");
   });
   it("ordinary resume keeps the throttled build check", () => {
     const src = swSrc;

@@ -283,3 +283,136 @@ test("a successful pending send cannot clear text typed after that send started"
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c1"))).toBe("Newer same-chat draft");
 });
+
+test("assigned chat owns the saved draft and leaves the new-chat slot available", async ({ page }) => {
+  const chat = await openSyntheticChats(page);
+  const posted = barrier(), finish = barrier();
+  await page.route("**/api/v1/conversations", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    return route.fulfill({ status: 201, json: { data: { id: "assigned-c3" } } });
+  });
+  await page.route("**/conversations/assigned-c3/messages", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posted.open();
+    await finish.wait;
+    return route.fulfill({ status: 201, json: { data: { id: "sent-m3" } } });
+  });
+  await chat.start();
+  await chat.composer.fill("Temporary synthetic text");
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await chat.send();
+  await posted.wait;
+  const slots = await page.evaluate(() => ({
+    temp: localStorage.getItem("a30_conv_draft_u_u1_new"),
+    assigned: localStorage.getItem("a30_conv_draft_u_u1_assigned-c3"),
+  }));
+  finish.open();
+  expect(slots).toEqual({ temp: null, assigned: "Temporary synthetic text" });
+});
+
+test("a last valid edit is saved before a different tab could expire it", async ({ page }) => {
+  const chat = await openSyntheticChats(page);
+  await chat.start();
+  await chat.open("One");
+  const savedWhileVerified = await chat.composer.evaluate((node) => {
+    const edit = node as HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(edit, "Last valid synthetic key event");
+    edit.dispatchEvent(new Event("input", { bubbles: true }));
+    return localStorage.getItem("a30_conv_draft_u_u1_c1");
+  });
+  expect(savedWhileVerified).toBe("Last valid synthetic key event");
+});
+
+test("retry with a document stays in the original conversation and keeps another draft", async ({ page }) => {
+  const chat = await openSyntheticChats(page);
+  const attempts: unknown[] = [];
+  let uploads = 0;
+  await page.route("**/api/v1/documents/upload", (route) => {
+    uploads++;
+    return route.fulfill({ json: { data: { document_id: "synthetic-doc", status: "ready" } } });
+  });
+  await page.route("**/api/v1/conversations/*/messages", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    attempts.push([new URL(route.request().url()).pathname, route.request().postDataJSON()]);
+    if (attempts.length === 1) return route.fulfill({ status: 503, json: { error: { code: "SERVICE_UNAVAILABLE" } } });
+    return route.fallback();
+  });
+  await chat.start();
+  await chat.open("One");
+  await page.locator(".conv-composer input[type=file]").setInputFiles({name: "local-fixture.txt", mimeType: "text/plain", buffer: Buffer.from("synthetic document")});
+  await chat.composer.fill("Original text and attachment");
+  await chat.send();
+  await expect(page.locator(".msg-failed")).toBeVisible();
+  await chat.open("Two");
+  await chat.composer.fill("Keep this unrelated text");
+  await expect(page.locator(".msg-failed")).toHaveCount(0);
+  await chat.open("One");
+  await page.locator(".msg-failed").getByRole("button", { name: "Retry" }).click();
+  await expect(page.locator(".msg-failed")).toHaveCount(0);
+  expect(uploads).toBe(1);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toEqual(attempts[1]);
+  expect(attempts[1]).toEqual(["/api/v1/conversations/c1/messages", {content: "Original text and attachment", attachments: [{type: "document", document_id: "synthetic-doc", filename: "local-fixture.txt", mime_type: "text/plain"}]}]);
+  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c2"))).toBe("Keep this unrelated text");
+});
+
+test("retry of a temporary failure follows the assigned chat even when it fails again", async ({ page }) => {
+  const chat = await openSyntheticChats(page);
+  let creations = 0, sendAttempts = 0;
+  await page.route("**/api/v1/conversations", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    creations++;
+    return creations === 1 ? route.fulfill({ status: 503, json: {} }) :
+      route.fulfill({ status: 201, json: { data: { id: "assigned-retry" } } });
+  });
+  await page.route("**/api/v1/conversations/assigned-retry/messages", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sendAttempts++;
+    return sendAttempts === 1 ? route.fulfill({ status: 503, json: {} }) : route.fallback();
+  });
+  await chat.start();
+  await chat.composer.fill("Temporary failed send belongs to the assigned chat");
+  await chat.send();
+  const retry = page.locator(".msg-failed").getByRole("button", { name: "Retry" });
+  await retry.click();
+  await expect.poll(() => sendAttempts).toBe(1);
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(page.locator(".msg-failed")).toHaveCount(0);
+  expect(creations).toBe(2);
+  expect(sendAttempts).toBe(2);
+  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_new"))).toBeNull();
+});
+
+test("the browser session cookie change hides A even before a storage event", async ({ page, context }) => {
+  const other = await context.newPage();
+  const chat = await openSyntheticChats(page);
+  await openSyntheticChats(other);
+  let switched = false;
+  const checking = barrier(), ready = barrier();
+  await page.addInitScript(() => {
+    if (!document.cookie.includes("a30_browser_session_generation="))
+      document.cookie = "a30_browser_session_generation=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; Path=/";
+  });
+  await page.route("**/api/v1/me", async (route) => {
+    if (!switched) return route.fallback();
+    checking.open();
+    await ready.wait;
+    return route.fulfill({ json: { data: { user: { id: "u2", display_name: "Synthetic B", role: "owner" }, tenant: { id: "t2" } } } });
+  });
+  await chat.start();
+  await chat.open("One");
+  await chat.composer.fill("A's existing private draft");
+  await other.goto("/");
+  switched = true;
+  await other.evaluate(() => {
+    document.cookie = "a30_browser_session_generation=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; Path=/";
+  });
+  await checking.wait;
+  await expect(chat.composer).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("a30_auth_session_generation"))).toBeNull();
+  ready.open();
+  await chat.open("One");
+  await expect(chat.composer).toHaveValue("");
+  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u2_c1"))).toBeNull();
+});

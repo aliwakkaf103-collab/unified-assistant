@@ -1,6 +1,7 @@
 import { ERROR_COPY_BY_CODE, errorCopyFor } from "./errorCopy";
 import { notifySessionExpired } from "./sessionExpiry";
 import { advanceAuthEpoch, captureAuthEpoch, isCurrentAuthEpoch } from "./authEpoch";
+import { hasCrossTabCookieLock, serializeCookieWrite } from "./sessionCookieLock";
 import { reportApiFailure } from "../errorReporting";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "/api/v1").replace(/\/+$/, "");
@@ -103,6 +104,11 @@ export function getCookie(name: string): string {
   return match ? decodeURIComponent(match[2]) : "";
 }
 
+function readableCsrfCookie(): string {
+  try { return getCookie("ai_csrf_token"); }
+  catch { return ""; }
+}
+
 // W12: session hint for boot gating. The API mirrors every ai_access_token
 // set/clear onto this JS-readable cookie (apps/api/app/session_hint_mw.py), so
 // a browser that never logged in sends zero authenticated boot requests
@@ -138,17 +144,35 @@ function getPostHogHeaders(): Record<string, string> {
 }
 
 type Epoch = ReturnType<typeof captureAuthEpoch>;
+const SESSION_SET_OR_CLEAR = new Set([
+  "/auth/session", "/auth/logout", "/auth/email-code/verify", "/auth/google/exchange",
+  "/auth/google/callback", "/auth/password-reset/confirm",
+]);
 let refreshInFlight: { epoch: Epoch; result: Promise<boolean> } | null = null;
 
-async function tryRefreshSession(epoch: Epoch): Promise<boolean> {
+function supportsPilotSilentRefresh(): boolean {
+  try {
+    return hasCrossTabCookieLock() && new URL(API_BASE, window.location.href).origin === window.location.origin;
+  } catch { return false; }
+}
+
+async function tryRefreshSession(epoch: Epoch, csrfAtRequest: string): Promise<boolean> {
   requireCurrentSession(epoch);
   if (refreshInFlight && isCurrentAuthEpoch(refreshInFlight.epoch)) return refreshInFlight.result;
-  const result = (async () => {
+  if (import.meta.env.VITE_REX_PRIVATE_PILOT === "1" && !supportsPilotSilentRefresh()) return false;
+  const result = serializeCookieWrite(async () => {
+    requireCurrentSession(epoch);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
     try {
-      const csrf = getCookie("ai_csrf_token");
+      const csrf = readableCsrfCookie();
+      // Set-Cookie completion and browser cookie reads, not renderer storage,
+      // tell the next cooperating tab that the shared cookies have rotated.
+      if (csrfAtRequest && csrf && csrfAtRequest !== csrf) return true;
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: "POST",
         credentials: "include",
+        signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
           ...(csrf ? { "X-CSRF-Token": csrf } : {}),
@@ -158,8 +182,10 @@ async function tryRefreshSession(epoch: Epoch): Promise<boolean> {
       return res.ok;
     } catch {
       return false;
+    } finally {
+      clearTimeout(timer);
     }
-  })();
+  });
   refreshInFlight = { epoch, result };
   try { return await result; }
   finally { if (refreshInFlight?.result === result) refreshInFlight = null; }
@@ -212,14 +238,32 @@ export async function apiFetchMe<T>(opts: { force?: boolean; now?: number } = {}
   return value;
 }
 
-function requireCurrentSession(epoch: ReturnType<typeof captureAuthEpoch>): void {
-  if (isCurrentAuthEpoch(epoch)) return;
-  throw new ApiClientError("SESSION_CHANGED", currentLang() === "ar" ? "تغيّرت الجلسة." : "The session changed.", 0);
+function sessionChangedError(): ApiClientError {
+  return new ApiClientError("SESSION_CHANGED", currentLang() === "ar" ? "تغيّرت الجلسة." : "The session changed.", 0);
+}
+
+function requireCurrentSession(epoch: Epoch): void {
+  if (!isCurrentAuthEpoch(epoch)) throw sessionChangedError();
+}
+
+function requireIdentifiedWriteRetry(epoch: Epoch, isMutating: boolean): void {
+  // An older server or cross-origin cookie setup can give us no marker. A
+  // read can retry but a private write waits for the user's deliberate retry.
+  if (isMutating && !epoch.cookie) throw sessionChangedError();
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry = true): Promise<T> {
   const epoch = captureAuthEpoch();
   const method = (init?.method || "GET").toUpperCase();
+  const cookieWrite = method === "POST" && SESSION_SET_OR_CLEAR.has(path);
+  const startedWith = readableCsrfCookie();
+  const run = () => apiFetchCore<T>(path, init, allowRetry, epoch, method, startedWith, cookieWrite);
+  return cookieWrite ? serializeCookieWrite(run, init?.signal ?? undefined) : run();
+}
+
+async function apiFetchCore<T>(path: string, init: RequestInit | undefined, allowRetry: boolean, epoch: Epoch,
+                               method: string, startedWith: string, cookieWrite: boolean): Promise<T> {
+  requireCurrentSession(epoch);
   const isMutating = !["GET", "HEAD", "OPTIONS"].includes(method);
   if (isMutating) clearMeCache();
   const csrf = isMutating ? getCookie("ai_csrf_token") : "";
@@ -235,11 +279,19 @@ export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry =
     },
   }, epoch);
 
-  requireCurrentSession(epoch);
+  const wasCurrent = isCurrentAuthEpoch(epoch, cookieWrite && res.ok);
+  // A successful HTTP response already handled its cookies in the browser.
+  // Invalidate other tabs even if this tab stopped waiting or JSON is malformed.
+  if (cookieWrite && res.ok) {
+    advanceAuthEpoch(true);
+    clearMeCache();
+  }
+  if (!wasCurrent) requireCurrentSession(epoch);
   if (res.status === 401 && allowRetry && !path.startsWith("/auth/")) {
-    const refreshed = await tryRefreshSession(epoch);
+    const refreshed = await tryRefreshSession(epoch, startedWith);
     requireCurrentSession(epoch);
     if (refreshed) {
+      requireIdentifiedWriteRetry(epoch, isMutating);
       return apiFetch<T>(path, init, false);
     }
   }
@@ -256,7 +308,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry =
     if (res.ok) throw new ApiClientError("INTERNAL_ERROR", localizeApiMessage("INTERNAL_ERROR", "Request failed", 500), 500);
   }
 
-  if (res.status !== 401) requireCurrentSession(epoch);
+  if (res.status !== 401 && !(cookieWrite && res.ok)) requireCurrentSession(epoch);
   if (!res.ok) {
     const code = payload?.error?.code || "INTERNAL_ERROR";
     const msg = payload?.error?.message || payload?.message || "Request failed";
@@ -265,10 +317,6 @@ export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry =
   }
   if (!payload) throw new ApiClientError("INTERNAL_ERROR", localizeApiMessage("INTERNAL_ERROR", "Request failed", 500), 500);
 
-  if (method === "POST" && (path === "/auth/session" || path === "/auth/logout")) {
-    advanceAuthEpoch(true);
-    clearMeCache();
-  }
   return (payload.data !== undefined ? payload.data : (payload as unknown as T));
 }
 
@@ -279,6 +327,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry =
  */
 export async function apiFetchBlob(path: string, init?: RequestInit, allowRetry = true): Promise<Blob> {
   const epoch = captureAuthEpoch();
+  const startedWith = readableCsrfCookie();
   const method = (init?.method || "GET").toUpperCase();
   const isMutating = !["GET", "HEAD", "OPTIONS"].includes(method);
   const csrf = isMutating ? getCookie("ai_csrf_token") : "";
@@ -296,9 +345,10 @@ export async function apiFetchBlob(path: string, init?: RequestInit, allowRetry 
 
   requireCurrentSession(epoch);
   if (res.status === 401 && allowRetry && !path.startsWith("/auth/")) {
-    const refreshed = await tryRefreshSession(epoch);
+    const refreshed = await tryRefreshSession(epoch, startedWith);
     requireCurrentSession(epoch);
     if (refreshed) {
+      requireIdentifiedWriteRetry(epoch, isMutating);
       return apiFetchBlob(path, init, false);
     }
   }

@@ -124,10 +124,30 @@ def _set_auth_cookies(response: Response, *, access_token: str, refresh_token: s
     )
 
 
+# Browser coordination only. This value grants nothing and never enters a token
+# or an authentication decision. It is stable across rotations of one sign-in.
+_BROWSER_SESSION_GENERATION = "a30_browser_session_generation"
+
+
+def _set_browser_session_generation(response: Response, generation: str) -> None:
+    if not re.fullmatch(r"[0-9a-f]{32}", generation):
+        return
+    response.set_cookie(
+        key=_BROWSER_SESSION_GENERATION,
+        value=generation,
+        httponly=False,
+        secure=settings.effective_cookie_secure,
+        samesite=settings.cookie_samesite,
+        max_age=settings.refresh_token_ttl_seconds,
+        path="/",
+    )
+
+
 def _clear_auth_cookies(response: Response) -> None:
     response.delete_cookie(key="ai_access_token", path="/")
     response.delete_cookie(key="ai_refresh_token", path="/api/v1/auth")
     response.delete_cookie(key="ai_csrf_token", path="/")
+    response.delete_cookie(key=_BROWSER_SESSION_GENERATION, path="/")
 
 
 def _registration_code_key(email: str) -> str:
@@ -721,6 +741,7 @@ def _issue_session(
         },
     )
     _set_auth_cookies(resp, access_token=access_token, refresh_token=raw_refresh, csrf_token=csrf_token)
+    _set_browser_session_generation(resp, uuid4().hex)
     capture_event("user_logged_in", user_id, {"auth_method": auth_method})
     return resp
 
@@ -886,6 +907,8 @@ def _refresh_session(request: Request, body: RefreshTokenRequest | None = Body(d
         },
     )
     _set_auth_cookies(resp, access_token=new_access, refresh_token=new_raw_refresh, csrf_token=new_csrf)
+    if used_cookie:
+        _set_browser_session_generation(resp, request.cookies.get(_BROWSER_SESSION_GENERATION, ""))
     return resp
 
 

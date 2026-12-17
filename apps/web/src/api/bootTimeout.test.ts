@@ -25,8 +25,11 @@ describe("boot /me timeout", () => {
     expect(isAbortError(new DOMException("x", "AbortError"))).toBe(true);
     expect(isAbortError(new Error("x"))).toBe(false);
   });
-  it("only the boot /me call is capped and abort shows BootRetry", () => {
-    expect(appSource.match(/bootTimeoutSignal\(\)/g)?.length).toBe(1);
+  it("caps only initial and restored identity checks, never ordinary data requests", () => {
+    expect(appSource.match(/bootTimeoutSignal\(\)/g)?.length).toBe(2);
+    expect(appSource).toContain('("/me", { signal: boot.signal })');
+    expect(appSource).toContain('("/me", { signal: timeout.signal }, false)');
     expect(appSource).toContain("isAbortError(err)");
+    expect(appSource).toContain("timeout.clear()");
   });
 });

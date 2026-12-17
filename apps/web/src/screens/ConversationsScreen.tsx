@@ -19,7 +19,7 @@ import { TtsPlayButton } from "../voice/TtsPlayButton";
 import { FEATURE_SOON } from "../featureAvailability";
 import { localizeDigits, relativeTime } from "./CoreScreens";
 import type { TranslationKey } from "../i18n/translations";
-import { captureDraftSession, attachDraftFlush, DRAFT_AUTOSAVE_MS } from "../drafts";
+import { captureDraftSession } from "../drafts";
 import { AttachButton } from "../attachments/AttachButton";
 import { AttachmentChips } from "../attachments/AttachmentChips";
 import { IconSearch } from "../components/icons";
@@ -402,17 +402,18 @@ export function ConversationsScreen({
   const [draftSession] = useState(captureDraftSession);
   const [content, setContent] = useState(() => draftSession.read("new"));
   const contentRef = useRef(content);
-  const draftDirty = useRef(false);
+  const draftConvRef = useRef<string>("new");
   function updateComposer(next: string | ((previous: string) => string), edited = true) {
+    if (!mounted.current || !draftSession.isCurrent()) return;
     const text = typeof next === "function" ? next(contentRef.current) : next;
-    if (contentRef.current !== text) {
-      editorRevision.current += 1;
-      draftDirty.current = edited;
-    } else if (!edited) draftDirty.current = false;
+    if (contentRef.current === text) return;
+    editorRevision.current += 1;
     contentRef.current = text;
+    // Preserve the last valid edit before a different tab can invalidate this
+    // generation. A delayed cleanup must not resurrect or overwrite it.
+    if (edited) draftSession.write(draftConvRef.current, text);
     setContent(text);
   }
-  const draftConvRef = useRef<string>("new");
   const [sending, setSending] = useState(false);
   const sendingOrigin = useRef<{ project: string; id: string } | null>(null);
   const sendingHere = sending && sendingOrigin.current?.project === projectId &&
@@ -596,24 +597,6 @@ export function ConversationsScreen({
     return all;
   }
 
-  // Per-conversation composer drafts: saved on switch, restored on return, cleared on send.
-  // W22: autosave while typing (debounced) and flush when the page is hidden.
-  useEffect(() => {
-    const id = draftConvRef.current;
-    const timer = window.setTimeout(() => {
-      if (draftDirty.current && draftConvRef.current === id && contentRef.current === content) {
-        draftSession.write(id, content);
-        draftDirty.current = false;
-      }
-    }, DRAFT_AUTOSAVE_MS);
-    return () => window.clearTimeout(timer);
-  }, [content, draftSession]);
-  useEffect(() => attachDraftFlush(() => {
-    if (!draftDirty.current) return null;
-    draftDirty.current = false;
-    return { id: draftConvRef.current, text: contentRef.current };
-  }, draftSession), [draftSession]);
-
   // Synchronous swap so the previous conversation's draft never renders a single
   // frame inside the newly opened one. Call before every setSelectedId.
   function swapDraft(nextId: string) {
@@ -631,28 +614,17 @@ export function ConversationsScreen({
     updateComposer(draftFor(next), false);
   }
 
-  // Flush the composer's current text into storage and re-render the rows, so
-  // the list's draft badge reflects it without a conversation switch (Back).
   function saveDraft() {
-    const prev = draftConvRef.current;
-    try {
-      if (draftDirty.current) {
-        draftSession.write(prev, contentRef.current);
-        draftDirty.current = false;
-      }
-      setDraftsVersion((v) => v + 1); // re-render rows so the draft indicator updates
-    } catch { /* storage unavailable: drafts simply don't persist */ }
+    setDraftsVersion((v) => v + 1);
   }
 
   function draftFor(id: string): string {
     return draftSession.read(id);
   }
 
-  function clearDraft(...ids: (string | null)[]) {
-    try {
-      ids.forEach(draftSession.remove);
-      setDraftsVersion((v) => v + 1);
-    } catch { /* storage unavailable */ }
+  function clearDraft(id: string, submittedSnapshot: string) {
+    draftSession.removeIfUnchanged(id, submittedSnapshot);
+    setDraftsVersion((v) => v + 1);
   }
 
   // Focus the composer when it won't pop the mobile keyboard (fine pointers only).
@@ -1173,9 +1145,11 @@ export function ConversationsScreen({
   function uploadPending(p: PendingAttachment) {
     if (!p.file) return;
     const origin = captureEditor();
+    const stillOwner = () => ownsEditor(origin);
+    if (!stillOwner()) return;
     const upload = p.kind === "image"
-      ? uploadChatImage(p.file).then((r) => ({ attachment_id: r.attachment_id, mime_type: r.mime_type }))
-      : uploadDocumentAttachment(projectId, p.file).then((r) => ({ document_id: r.document_id }));
+      ? uploadChatImage(p.file, stillOwner).then((r) => ({ attachment_id: r.attachment_id, mime_type: r.mime_type }))
+      : uploadDocumentAttachment(origin.project, p.file, stillOwner).then((r) => ({ document_id: r.document_id }));
     upload
       .then((ids) => { if (ownsEditor(origin)) updatePending(p.localId, { ...ids, status: "ready" }); })
       .catch((err) => {
@@ -1194,12 +1168,12 @@ export function ConversationsScreen({
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
-    const text = contentRef.current.trim();
+    const submittedSnapshot = contentRef.current;
+    const text = submittedSnapshot.trim();
     const readyAtts = pendingAtts.filter((p) => p.status === "ready");
     const anyUploading = pendingAtts.some((p) => p.status === "uploading");
     const origin = captureEditor();
     if ((!text && !readyAtts.length) || !projectId || sendingOrigin.current || anyUploading || !ownsEditor(origin)) return;
-    const initialId = origin.id;
     const sentViaVoice = voiceDraftRef.current;
     voiceDraftRef.current = false;
     setVoiceAutoplayId(null);
@@ -1213,13 +1187,16 @@ export function ConversationsScreen({
       const outcome = await postMessage(origin, body, attachments, sentViaVoice);
       if (outcome === "abandoned") return;
       rememberFailure(origin.project, origin.id, outcome === "failed" ? { text: body, attachments } : null);
-      if (!ownsEditor(origin, true)) return;
-      if (text || outcome === "sent") {
-        updateComposer("", false);
-        clearDraft(origin.id, initialId);
+      if (!ownsEditor(origin)) return;
+      if (readyAtts.length) {
+        const consumed = new Set(readyAtts.map((attachment) => attachment.localId));
+        readyAtts.forEach((attachment) => { if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl); });
+        setPendingAtts((current) => current.filter((attachment) => !consumed.has(attachment.localId)));
       }
-      pendingAtts.forEach((p) => { if (p.previewUrl) URL.revokeObjectURL(p.previewUrl); });
-      setPendingAtts([]);
+      if (ownsEditor(origin, true) && (text || outcome === "sent")) {
+        updateComposer("", false);
+        clearDraft(origin.id, submittedSnapshot);
+      }
     } finally {
       sendingOrigin.current = null;
       if (mounted.current && draftSession.isCurrent()) setSending(false);
@@ -1235,7 +1212,7 @@ export function ConversationsScreen({
       if (!ownsEditor(origin, true)) return "abandoned";
       if (origin.id === "new") {
         const created = await apiFetch<{ id: string }>("/conversations", { method: "POST", body: JSON.stringify({ project_id: origin.project }) });
-        if (!ownsEditor(origin, true)) return "abandoned";
+        if (!ownsEditor(origin, true) || !draftSession.moveNewDraft(created.id, contentRef.current)) return "abandoned";
         origin.id = created.id;
         draftConvRef.current = origin.id;
         setSelectedId(origin.id);
@@ -1276,18 +1253,19 @@ export function ConversationsScreen({
     const origin = captureEditor();
     if (!failedSend || sendingOrigin.current || !ownsEditor(origin)) return;
     const initialId = origin.id;
+    const submittedSnapshot = contentRef.current;
     sendingOrigin.current = origin;
     setSending(true);
     setError(null);
     forceScrollRef.current = true;
     try {
       const outcome = await postMessage(origin, failedSend.text, failedSend.attachments, false);
-      if (outcome === "sent") {
-        rememberFailure(origin.project, initialId, null);
-        if (ownsEditor(origin, true) && contentRef.current.trim() === failedSend.text.trim()) {
-          updateComposer("", false);
-          clearDraft(origin.id, initialId);
-        }
+      if (outcome === "abandoned") return;
+      if (origin.id !== initialId) rememberFailure(origin.project, initialId, null);
+      rememberFailure(origin.project, origin.id, outcome === "failed" ? failedSend : null);
+      if (outcome === "sent" && ownsEditor(origin, true) && contentRef.current.trim() === failedSend.text.trim()) {
+        updateComposer("", false);
+        clearDraft(origin.id, submittedSnapshot);
       }
     } finally {
       sendingOrigin.current = null;

@@ -12,7 +12,7 @@ const store = new Map<string, string>();
   },
 } as Storage;
 
-import { attachDraftFlush, captureDraftSession, purgeDrafts, readDraft, removeDraft, setDraftScope, writeDraft } from "./drafts";
+import { captureDraftSession, purgeDrafts, readDraft, removeDraft, setDraftScope, writeDraft } from "./drafts";
 
 describe("drafts (per-user scoped localStorage)", () => {
   beforeEach(() => {
@@ -85,48 +85,27 @@ describe("drafts (per-user scoped localStorage)", () => {
     expect(readDraft("c1")).toBe("");
   });
 
-  function mockLifecycle() {
-    const win = new EventTarget();
-    const doc = Object.assign(new EventTarget(), { visibilityState: "hidden" });
-    vi.stubGlobal("window", win);
-    vi.stubGlobal("document", doc);
-    return { win, doc };
-  }
-
-  it("does not let an old pagehide listener write into the next account", () => {
-    const { win } = mockLifecycle();
+  it("moves only the expected temporary snapshot and cannot clear a newer edit", () => {
     setDraftScope("user-a");
-    const detach = attachDraftFlush(() => ({ id: "new", text: "private to A" }));
-    setDraftScope("user-b");
-    writeDraft("new", "B's text");
-    win.dispatchEvent(new Event("pagehide"));
-    detach();
-    expect(readDraft("new")).toBe("B's text");
+    const editor = captureDraftSession();
+    editor.write("new", "first tab");
+    expect(editor.moveNewDraft("c1", "first tab")).toBe(true);
+    expect(editor.read("new")).toBe("");
+    expect(editor.read("c1")).toBe("first tab");
+    editor.write("c1", "newer draft");
+    editor.removeIfUnchanged("c1", "first tab");
+    expect(editor.read("c1")).toBe("newer draft");
+    expect(editor.moveNewDraft("c1", "third draft")).toBe(false);
+    expect(editor.read("c1")).toBe("newer draft");
   });
 
-  it("ignores an old visibility handler after logout and a same-user sign-in", () => {
-    const { doc } = mockLifecycle();
+  it("keeps a newer separate temporary snapshot during migration", () => {
     setDraftScope("user-a");
-    const detach = attachDraftFlush(() => ({ id: "c1", text: "stale draft" }));
-    setDraftScope("");
-    setDraftScope("user-a");
-    writeDraft("c1", "current draft");
-    doc.dispatchEvent(new Event("visibilitychange"));
-    detach();
-    expect(readDraft("c1")).toBe("current draft");
-  });
-
-  it("retains functioning pagehide and hidden-tab autosave in the same session", () => {
-    const { win, doc } = mockLifecycle();
-    setDraftScope("user-a");
-    let text = "draft from pagehide";
-    const detach = attachDraftFlush(() => ({ id: "new", text }));
-    win.dispatchEvent(new Event("pagehide"));
-    expect(readDraft("new")).toBe(text);
-    text = "draft while hidden";
-    doc.dispatchEvent(new Event("visibilitychange"));
-    expect(readDraft("new")).toBe(text);
-    detach();
+    const editor = captureDraftSession();
+    editor.write("new", "newest separate input");
+    expect(editor.moveNewDraft("c1", "original in-flight snapshot")).toBe(true);
+    expect(editor.read("new")).toBe("newest separate input");
+    expect(editor.read("c1")).toBe("original in-flight snapshot");
   });
 
   it("will not read, write or delete through a delayed callback from an old login", () => {

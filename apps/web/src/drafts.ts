@@ -79,6 +79,18 @@ export function captureDraftSession() {
     read: (id: string | null | undefined) => sameSession() ? readDraft(id) : "",
     write: (id: string | null | undefined, text: string) => { if (sameSession()) writeDraft(id, text); },
     remove: (id: string | null | undefined) => { if (sameSession()) removeDraft(id); },
+    removeIfUnchanged: (id: string, expected: string) => {
+      if (sameSession() && readDraft(id) === expected) removeDraft(id);
+    },
+    moveNewDraft: (id: string, expected: string) => {
+      if (!sameSession() || !/^[A-Za-z0-9-]+$/.test(id) || id === "new") return false;
+      const existing = readDraft(id);
+      if (existing && existing !== expected) return false;
+      const old = readDraft("new");
+      if (expected.trim()) writeDraft(id, expected);
+      if (old && old === expected) removeDraft("new");
+      return true;
+    },
   };
 }
 
@@ -93,36 +105,4 @@ export function purgeDrafts(keepScoped = false) {
     }
     names.forEach((n) => localStorage.removeItem(n));
   } catch { /* storage unavailable */ }
-}
-
-// W22: the composer text is written to storage while typing (debounced), not only on
-// conversation switch, so a reload, a closed tab or a killed mobile PWA keeps the draft.
-export const DRAFT_AUTOSAVE_MS = 400;
-
-const flushers = new Set<() => void>();
-
-// Explicit auth boundaries can preserve the last keystrokes before revoking the old session.
-export function flushCurrentDraft(): void {
-  for (const flush of flushers) flush();
-}
-
-// Flush the latest composer text when the page is hidden or unloaded. Returns a detach function.
-export function attachDraftFlush(
-  get: () => { id: string; text: string } | null, session = captureDraftSession(),
-): () => void {
-  if (typeof window === "undefined" || typeof document === "undefined") return () => {};
-  const flush = () => {
-    if (!session.isCurrent()) return;
-    const latest = get();
-    if (latest) session.write(latest.id, latest.text);
-  };
-  const onVis = () => { if (document.visibilityState === "hidden") flush(); };
-  flushers.add(flush);
-  window.addEventListener("pagehide", flush);
-  document.addEventListener("visibilitychange", onVis);
-  return () => {
-    flushers.delete(flush);
-    window.removeEventListener("pagehide", flush);
-    document.removeEventListener("visibilitychange", onVis);
-  };
 }
