@@ -59,9 +59,32 @@ describe("session expiry event", () => {
 
   it("does not silently rotate private pilot cookies without a browser-origin lock", async () => {
     vi.stubEnv("VITE_REX_PRIVATE_PILOT", "1");
+    vi.stubEnv("VITE_REX_PILOT_SILENT_REFRESH", "1");
     const fetchMock = vi.fn(async () => json(401, {}));
     vi.stubGlobal("fetch", fetchMock);
     await expect(apiFetch("/tasks")).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the private pilot's silent refresh off by default even with a local lock", async () => {
+    vi.stubEnv("VITE_REX_PRIVATE_PILOT", "1");
+    vi.stubEnv("VITE_REX_PILOT_SILENT_REFRESH", "");
+    const request = vi.fn();
+    vi.stubGlobal("navigator", { locks: { request } });
+    const fetchMock = vi.fn(async () => json(401, {}));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(apiFetch("/tasks")).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(["/auth/logout-all", "/auth/password/change"])("orders %s on the browser lock", async (path) => {
+    const request = vi.fn((_name, _options, write) => write());
+    vi.stubGlobal("navigator", { locks: { request } });
+    const fetchMock = vi.fn(async () => json(200, { data: {} }));
+    vi.stubGlobal("fetch", fetchMock);
+    await apiFetch(path, { method: "POST", body: "{}" });
+    expect(request).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

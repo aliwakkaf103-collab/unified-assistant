@@ -416,3 +416,98 @@ test("the browser session cookie change hides A even before a storage event", as
   await expect(chat.composer).toHaveValue("");
   expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u2_c1"))).toBeNull();
 });
+
+test("a rejected destination draft write preserves the source and identifies the empty chat", async ({ page }) => {
+  const chat = await openSyntheticChats(page);
+  const messagePosts: string[] = [];
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "a30_conv_draft_u_u1_empty-c3") throw new DOMException("fixture quota", "QuotaExceededError");
+      return save.call(this, key, value);
+    };
+  });
+  await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 201, json: { data: { id: "empty-c3" } } }) : route.fallback());
+  await page.route("**/api/v1/conversations/*/messages", (route) => {
+    if (route.request().method() === "POST") messagePosts.push(new URL(route.request().url()).pathname);
+    return route.fallback();
+  });
+  await chat.start();
+  await chat.composer.fill("Unsent draft must survive a quota error");
+  await chat.send();
+  const notice = page.getByText("An empty chat was created, but no message was sent.", { exact: true });
+  await expect(notice).toBeVisible();
+  await expect(chat.composer).toHaveValue("Unsent draft must survive a quota error");
+  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_new"))).toBe("Unsent draft must survive a quota error");
+  expect(messagePosts).toEqual([]);
+  const opened = page.waitForRequest(r => r.url().includes("/conversations/empty-c3/messages?"));
+  await page.getByRole("button", {name: "Open empty chat"}).click();
+  expect((await opened).method()).toBe("GET");
+  expect(messagePosts).toEqual([]);
+});
+
+test("real cross-tab expiry keeps the last valid edit for the same verified user", async ({ page, context }) => {
+  const peer = await context.newPage();
+  const draftTab = await openSyntheticChats(page);
+  const peerTab = await openSyntheticChats(peer);
+  let expired = false;
+  const checking = barrier(), rejectIdentity = barrier();
+  await page.route("**/api/v1/me", async (route) => {
+    if (!expired) return route.fallback();
+    checking.open();
+    await rejectIdentity.wait;
+    return route.fulfill({ status: 401, json: { error: { code: "UNAUTHENTICATED" } } });
+  });
+  await draftTab.start();
+  await draftTab.open("One");
+  await peerTab.start();
+  await peerTab.open("Two");
+  // No pagehide or timer flush. The last ordinary edit is already durable.
+  await draftTab.composer.fill("Last edit before another tab expired the session");
+  expired = true;
+  await peer.evaluate(() => window.dispatchEvent(new CustomEvent("a30:session-expired")));
+  await checking.wait;
+  await expect(draftTab.composer).toHaveCount(0);
+  rejectIdentity.open();
+  await expect(page.locator(".login-card")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_c1"))).toBe("Last edit before another tab expired the session");
+  expired = false;
+  await page.getByLabel(/email/i).first().fill("qa@example.test");
+  await page.locator('input[type="password"]').first().fill("synthetic-password-only");
+  await page.locator('form button[type="submit"], form .btn-primary').first().click();
+  await draftTab.open("One");
+  await expect(draftTab.composer).toHaveValue("Last edit before another tab expired the session");
+});
+
+test("an independently saved destination draft is never overwritten by a temporary draft", async ({ page, context }) => {
+  const writer = await context.newPage();
+  const chat = await openSyntheticChats(page);
+  await openSyntheticChats(writer);
+  const created = barrier(), finish = barrier();
+  const messagePosts: string[] = [];
+  await page.route("**/api/v1/conversations", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    created.open();
+    await finish.wait;
+    return route.fulfill({ status: 201, json: { data: { id: "destination-c3" } } });
+  });
+  await page.route("**/api/v1/conversations/*/messages", (route) => {
+    if (route.request().method() === "POST") messagePosts.push(new URL(route.request().url()).pathname);
+    return route.fallback();
+  });
+  await chat.start();
+  await writer.goto("/");
+  await chat.composer.fill("First tab unsent draft");
+  await chat.send();
+  await created.wait;
+  await writer.evaluate(() => localStorage.setItem("a30_conv_draft_u_u1_destination-c3", "Independently saved newer draft"));
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("a30_conv_draft_u_u1_destination-c3"))).toBe("Independently saved newer draft");
+  finish.open();
+  await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => ({
+    temp: localStorage.getItem("a30_conv_draft_u_u1_new"),
+    target: localStorage.getItem("a30_conv_draft_u_u1_destination-c3"),
+  }))).toEqual({ temp: "First tab unsent draft", target: "Independently saved newer draft" });
+  expect(messagePosts).toEqual([]);
+});

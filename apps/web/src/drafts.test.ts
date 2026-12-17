@@ -108,6 +108,25 @@ describe("drafts (per-user scoped localStorage)", () => {
     expect(editor.read("c1")).toBe("original in-flight snapshot");
   });
 
+  it.each(["throws", "discards"])("keeps the source when a destination write %s", (failure) => {
+    setDraftScope("user-a");
+    const editor = captureDraftSession();
+    editor.write("new", "still unsent");
+    const realSet = localStorage.setItem;
+    const replace = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key === "a30_conv_draft_u_user-a_c1") {
+        if (failure === "throws") throw new DOMException("fixture", "QuotaExceededError");
+        return;
+      }
+      realSet(key, value);
+    });
+    try {
+      expect(editor.moveNewDraft("c1", "still unsent")).toBe(false);
+      expect(editor.read("new")).toBe("still unsent");
+      expect(editor.read("c1")).toBe("");
+    } finally { replace.mockRestore(); }
+  });
+
   it("will not read, write or delete through a delayed callback from an old login", () => {
     setDraftScope("user-a");
     const oldComposer = captureDraftSession();

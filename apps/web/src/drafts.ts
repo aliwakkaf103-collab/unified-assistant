@@ -80,16 +80,29 @@ export function captureDraftSession() {
     write: (id: string | null | undefined, text: string) => { if (sameSession()) writeDraft(id, text); },
     remove: (id: string | null | undefined) => { if (sameSession()) removeDraft(id); },
     removeIfUnchanged: (id: string, expected: string) => {
-      if (sameSession() && readDraft(id) === expected) removeDraft(id);
+      if (!sameSession()) return;
+      const stored = key(id);
+      if (!stored) return;
+      try { if (localStorage.getItem(stored) === expected) localStorage.removeItem(stored); }
+      catch { /* unverified or unavailable storage is not safe to clear */ }
     },
     moveNewDraft: (id: string, expected: string) => {
       if (!sameSession() || !/^[A-Za-z0-9-]+$/.test(id) || id === "new") return false;
-      const existing = readDraft(id);
-      if (existing && existing !== expected) return false;
-      const old = readDraft("new");
-      if (expected.trim()) writeDraft(id, expected);
-      if (old && old === expected) removeDraft("new");
-      return true;
+      const from = key("new"), to = key(id);
+      if (!expected.trim()) return !readDraft(id); // attachment-only: no text to migrate
+      if (!from || !to) return false;
+      try {
+        const existing = localStorage.getItem(to);
+        if (existing !== null && existing !== expected) return false;
+        if (existing !== expected) localStorage.setItem(to, expected);
+        // Quota errors, dropped writes and conflicting snapshots must not erase
+        // the recoverable source. localStorage does not give us a cross-tab CAS.
+        if (!sameSession() || localStorage.getItem(to) !== expected) return false;
+        if (localStorage.getItem(from) === expected) {
+          try { localStorage.removeItem(from); } catch { /* confirmed destination beats destructive cleanup */ }
+        }
+        return true;
+      } catch { return false; }
     },
   };
 }

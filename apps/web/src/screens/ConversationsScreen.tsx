@@ -469,6 +469,20 @@ export function ConversationsScreen({
   const [fullTimeMsgs, setFullTimeMsgs] = useState<Set<string>>(new Set());
   type FailedSend = { text: string; attachments: Record<string, unknown>[] };
   const [failedSends, setFailedSends] = useState<Record<string, FailedSend>>({});
+  const [unsentCreatedChats, setUnsentCreatedChats] = useState<Record<string, string>>({});
+  const emptyCreatedId = unsentCreatedChats[projectId];
+  function dismissEmptyCreated(project: string) {
+    setUnsentCreatedChats((old) => {
+      const next = { ...old };
+      delete next[project];
+      return next;
+    });
+  }
+  function showEmptyCreated(project: string, id: string) {
+    if (!mounted.current || !draftSession.isCurrent() || !/^[A-Za-z0-9-]+$/.test(id) || id === "new") return;
+    setUnsentCreatedChats((old) => ({ ...old, [project]: id }));
+    void onReload().catch(() => {});
+  }
   const failedKey = (project: string, id: string) => JSON.stringify([project, id]);
   const failedSend = failedSends[failedKey(projectId, selectedId || "new")] ?? null;
   function rememberFailure(project: string, id: string, next: FailedSend | null) {
@@ -1212,7 +1226,10 @@ export function ConversationsScreen({
       if (!ownsEditor(origin, true)) return "abandoned";
       if (origin.id === "new") {
         const created = await apiFetch<{ id: string }>("/conversations", { method: "POST", body: JSON.stringify({ project_id: origin.project }) });
-        if (!ownsEditor(origin, true) || !draftSession.moveNewDraft(created.id, contentRef.current)) return "abandoned";
+        if (!ownsEditor(origin, true) || !draftSession.moveNewDraft(created.id, contentRef.current)) {
+          showEmptyCreated(origin.project, created.id);
+          return "abandoned";
+        }
         origin.id = created.id;
         draftConvRef.current = origin.id;
         setSelectedId(origin.id);
@@ -1334,8 +1351,12 @@ export function ConversationsScreen({
   const current = conversations.find((c) => String(c.id) === selectedId);
   const currentTitle = selectedId ? String(current?.title || t("newChat")) : t("newChat");
 
+  const canOpenEmptyCreated = !contentRef.current.trim() || draftSession.read(draftConvRef.current) === contentRef.current;
   const banner = (
     <>
+      {emptyCreatedId && <StateBanner tone="info" message={t("emptyChatCreatedUnsent")}
+        onRetry={canOpenEmptyCreated ? () => { dismissEmptyCreated(projectId); void openConversation(emptyCreatedId); } : undefined}
+        retryLabel={t("openEmptyChat")} onDismiss={() => dismissEmptyCreated(projectId)} dismissLabel={t("dismissBanner")} />}
       {error && <StateBanner tone="error" message={error} onDismiss={() => setError(null)} dismissLabel={t("dismissBanner")} />}
       {!projectId && <StateBanner tone="info" message={t("selectProjectFirst")} />}
     </>

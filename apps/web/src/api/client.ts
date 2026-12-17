@@ -146,11 +146,12 @@ function getPostHogHeaders(): Record<string, string> {
 type Epoch = ReturnType<typeof captureAuthEpoch>;
 const SESSION_SET_OR_CLEAR = new Set([
   "/auth/session", "/auth/logout", "/auth/email-code/verify", "/auth/google/exchange",
-  "/auth/google/callback", "/auth/password-reset/confirm",
+  "/auth/google/callback", "/auth/password-reset/confirm", "/auth/logout-all", "/auth/password/change",
 ]);
 let refreshInFlight: { epoch: Epoch; result: Promise<boolean> } | null = null;
 
 function supportsPilotSilentRefresh(): boolean {
+  if (import.meta.env.VITE_REX_PILOT_SILENT_REFRESH !== "1") return false;
   try {
     return hasCrossTabCookieLock() && new URL(API_BASE, window.location.href).origin === window.location.origin;
   } catch { return false; }
@@ -256,6 +257,12 @@ export async function apiFetch<T>(path: string, init?: RequestInit, allowRetry =
   const epoch = captureAuthEpoch();
   const method = (init?.method || "GET").toUpperCase();
   const cookieWrite = method === "POST" && SESSION_SET_OR_CLEAR.has(path);
+  const directRefresh = method === "POST" && path === "/auth/refresh";
+  if (directRefresh) {
+    // Keep explicit callers on the guarded path rather than allowing a second
+    // cookie writer outside the queue. The web client does not send a body.
+    throw new ApiClientError("AUTH_REFRESH_INTERNAL", currentLang() === "ar" ? "أعد تسجيل الدخول." : "Please sign in again.", 0);
+  }
   const startedWith = readableCsrfCookie();
   const run = () => apiFetchCore<T>(path, init, allowRetry, epoch, method, startedWith, cookieWrite);
   return cookieWrite ? serializeCookieWrite(run, init?.signal ?? undefined) : run();
