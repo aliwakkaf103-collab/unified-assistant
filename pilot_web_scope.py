@@ -8,7 +8,7 @@ _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F
 _CONVERSATION = re.compile(rf"/api/v1/conversations/{_UUID}(?P<suffix>/messages|/read|/pin|/export)?\Z")
 _PROJECT = re.compile(rf"/api/v1/projects/{_UUID}\Z")
 _READ = frozenset({
-    "/api/v1/me", "/api/v1/projects", "/api/v1/conversations", "/api/v1/conversations/search",
+    "/api/v1/auth/session-state", "/api/v1/me", "/api/v1/projects", "/api/v1/conversations", "/api/v1/conversations/search",
     "/api/v1/notifications",  # browser startup fetches it with projects and conversations
     "/api/v1/public/status", "/api/v1/health/live", "/api/v1/health/ready", "/api/v1/livez", "/api/v1/readyz",
 })

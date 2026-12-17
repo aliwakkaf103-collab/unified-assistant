@@ -90,6 +90,31 @@ class PilotIngress:
                                                    "is_automatic_forward", "business_connection_id")))
 
 
+# Apply before importing the shared app: both the container and Vercel must
+# enter the same restricted profile, even with conflicting ambient flags.
+_PILOT_FLAGS = {
+    "A30_REX_PRIVATE_CHAT_ONLY": "1",
+    "A30_TEXT_ONLY_PILOT": "true",
+    "A30_LOCKDOWN": "true",
+    "A30_REQUIRE_REGISTRATION_CODE": "true",
+    "A30_PILOT_DURABLE_TELEGRAM": "true",
+    "A30_PILOT_RECEIPT_STORE": "postgres",
+    "A30_WORKER_DISABLED": "true",
+    "A30_EMBEDDED_WORKER": "false",
+    "A30_PUBLIC_PROVIDER_LOOKUPS": "false",
+    "A30_MONITORS_ENABLED": "false",
+}
+
+
 def create_app():
+    from pilot_web_scope import PilotWebScope
+
+    os.environ.update(_PILOT_FLAGS)
     from app.main import app
-    return PilotIngress(app, os.getenv("A30_PILOT_TELEGRAM_OWNER_ID", ""), os.getenv("TELEGRAM_WEBHOOK_SECRET", ""))
+
+    if not getattr(app.state, "rex_pilot_installed", False):
+        app.add_middleware(PilotWebScope)
+        app.add_middleware(PilotIngress, owner=os.getenv("A30_PILOT_TELEGRAM_OWNER_ID", ""),
+                           secret=os.getenv("TELEGRAM_WEBHOOK_SECRET", ""))
+        app.state.rex_pilot_installed = True
+    return app

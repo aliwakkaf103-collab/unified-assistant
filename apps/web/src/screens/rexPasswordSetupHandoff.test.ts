@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { installRexPasswordSetupHandoff, subscribeRexPasswordSetup, takeRexPasswordSetupToken } from "./rexPasswordSetupHandoff";
+import { dismissRexPasswordSetup, getRexPasswordSetupState, installRexPasswordSetupHandoff, subscribeRexPasswordSetup, takeRexPasswordSetupToken } from "./rexPasswordSetupHandoff";
 
 const FIXTURE = "synthetic-password-handoff-test-fixture-001";
 let uninstall: (() => void) | undefined;
@@ -9,7 +9,7 @@ let unsubscribe: (() => void) | undefined;
 afterEach(() => {
   uninstall?.(); uninstall = undefined;
   unsubscribe?.(); unsubscribe = undefined;
-  takeRexPasswordSetupToken();
+  dismissRexPasswordSetup();
   history.replaceState(null, "", "/");
 });
 
@@ -55,6 +55,20 @@ describe("Rex private setup handoff", () => {
       expect(location.hash).toBe("");
       expect(takeRexPasswordSetupToken()).toBe("");
     }
-    expect(handoffs).toEqual([]);
+    expect(handoffs).toEqual(["", ""]);
+    expect(getRexPasswordSetupState().kind).toBe("invalid");
+  });
+
+  it("does not expose queued raw events after a fragment has already been scrubbed", () => {
+    uninstall = installRexPasswordSetupHandoff(window);
+    const observed: HashChangeEvent[] = [];
+    const listener = (event: HashChangeEvent) => observed.push(event);
+    window.addEventListener("hashchange", listener);
+    try {
+      const oldURL = `${location.origin}/#reset?token=${FIXTURE}`;
+      window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: `${location.origin}/` }));
+      expect(observed).toEqual([]);
+      expect(getRexPasswordSetupState().kind).toBe("none");
+    } finally { window.removeEventListener("hashchange", listener); }
   });
 });

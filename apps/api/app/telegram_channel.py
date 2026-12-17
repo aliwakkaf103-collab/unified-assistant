@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.config import text_only_pilot
+from app import rex_pilot_limits
 from app.db import db_session
 from app.deps import ApiError, require_perm
 from app.envelope import ok_response
@@ -436,7 +437,7 @@ _PILOT_UPDATE_TTL_SECONDS = 48 * 60 * 60
 def _pilot_transition(update: Any, tenant_slug: str, operation: str) -> str:
     """Store only a receipt digest and phase; retry needs the same authenticated body."""
     backend = os.getenv("A30_PILOT_RECEIPT_STORE", "redis").strip().lower()
-    if backend == "postgres":
+    if rex_pilot_limits.private_chat_only() or backend == "postgres":
         from app.telegram_pilot_pg import transition
         return transition(update, tenant_slug, operation)
     if backend != "redis":
@@ -507,7 +508,7 @@ async def _webhook(request: Request, tenant_slug: str):
         update = json.loads((await request.body())[:100_000] or b"{}")
     except ValueError:
         return ok_response(request, {"ok": True})
-    if os.getenv("A30_PILOT_DURABLE_TELEGRAM", "").strip().lower() == "true":
+    if rex_pilot_limits.private_chat_only() or os.getenv("A30_PILOT_DURABLE_TELEGRAM", "").strip().lower() == "true":
         await run_in_threadpool(_handle_pilot_update, update, tenant_slug, request)
         return ok_response(request, {"ok": True})
     try:
@@ -543,6 +544,11 @@ def process_update(update: Any, tenant_slug: str, request: Request | None, send:
     """Handle one update. Returns a short outcome label (used by tests and logs, never user text)."""
     if not isinstance(update, dict):
         return "ignored"
+    if rex_pilot_limits.private_chat_only():
+        from app.telegram_pilot_pg import owner_allows
+
+        if not owner_allows(update, tenant_slug):
+            return "ignored"
     if isinstance(update.get("callback_query"),dict):
         if _dedupe(update.get("update_id")):
             return "ignored"
@@ -802,6 +808,15 @@ def _chat(request: Request | None, tenant_id: str, chat_id: str, link: dict[str,
     from app.conversations_api import _post_message, _shared_post_message
     from contracts import MessageCreateRequest
 
+    private_pilot = rex_pilot_limits.private_chat_only()
+    if private_pilot and text.startswith("/"):
+        cmd = text.split()[0].split("@")[0].lower()
+        if cmd != "/new":
+            help_text = _t(is_arabic(text), "Rex is text chat only. Use /new to start a new conversation.",
+                           "ريكس بهالنسخة للمحادثة النصّية بس. استخدم /new لتبلّش محادثة جديدة.")
+            send(chat_id, help_text)
+            return "pilot_help"
+
     user_id = str(link["user_id"])
     with db_session(tenant_id=tenant_id) as conn:
         m = conn.execute("SELECT role FROM tenant_memberships WHERE tenant_id = ? AND user_id = ? AND status = 'active'", (tenant_id, user_id)).fetchone()
@@ -852,13 +867,13 @@ def _chat(request: Request | None, tenant_id: str, chat_id: str, link: dict[str,
     ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, role=Role(m["role"]), correlation_id=str(uuid4()), trace_id=str(uuid4()), access_tier=str((u and u["access_tier"]) or "chat_user"))
     if not text.startswith("/"):
         send_typing(chat_id)
-    draft_intent = gmail_draft_chat.action_intent(request, ctx, text, direct_owner_text=draft_direct)
-    browser_fixture = public_browser_fixture.applies(request,ctx,text)
+    draft_intent = None if private_pilot else gmail_draft_chat.action_intent(request, ctx, text, direct_owner_text=draft_direct)
+    browser_fixture = not private_pilot and public_browser_fixture.applies(request,ctx,text)
     shared_fixture = draft_intent is not None or browser_fixture
     if draft_intent is not None and len(text) > MAX_TEXT:
         send(chat_id, "الطلب أطول من حدّ المعاينة، ما جهّزت شي. / That is too long for a draft preview. Nothing prepared.")
         return "no_draft_preview"
-    if not shared_fixture:
+    if not private_pilot and not shared_fixture:
         phone_reply = _try_phone(ctx, text, request, chat_id)
         if phone_reply is not None:
             send(chat_id, phone_reply)
@@ -878,7 +893,7 @@ def _chat(request: Request | None, tenant_id: str, chat_id: str, link: dict[str,
         reply = ""
     if not shared_fixture:
         reply = calm_reply(reply, text)
-        if reply:
+        if reply and not private_pilot:
             try:
                 _maybe_send_voice(chat_id, text, reply, user_sent_voice=user_sent_voice)
             except Exception:
@@ -1071,6 +1086,8 @@ def _model_probe_text(ar: bool, *, live: bool = False) -> str:
 
 def _try_phone(ctx: TenantContext, text: str, request: Request | None = None, chat_id: str = "") -> str | None:
     """Owner-only: route free text through the planner. Returns the reply, or None to use normal chat."""
+    if rex_pilot_limits.private_chat_only():
+        return None
     import time
 
     from app import chat_actions, phone_nl

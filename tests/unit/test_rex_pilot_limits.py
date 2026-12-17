@@ -16,6 +16,10 @@ from app.rex_pilot_limits import reply_for_unavailable_action
         ("شوفلي إذا أحمد قرا رسالتي", "message_read_state"),
         ("خبرني إذا أحمد شاف الرسالة", "message_read_state"),
         ("Check whether Ahmed read my message", "message_read_state"),
+        ("ابعتلي ملخص يومي كل يوم الصبح", "daily_brief"),
+        ("Schedule a daily brief", "daily_brief"),
+        ("Search the web for the news", "web_research"),
+        ("افتح https://fictional.example.invalid/", "web_research"),
     ],
 )
 def test_rex_local_unsupported_action_gate(monkeypatch, prompt, kind):

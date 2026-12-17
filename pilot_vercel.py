@@ -15,16 +15,6 @@ for sub in ("apps/api", "apps/worker", "packages/domain", "packages/contracts", 
     sys.path.insert(0, str(ROOT / sub)) if sub else sys.path.insert(0, str(ROOT))
 
 os.environ.setdefault("UNIFIED_WEB_DIST", str(ROOT / "apps" / "web" / "dist"))
-# Only this isolated pilot entrypoint installs the unavailable-action boundary.
-os.environ["A30_REX_PRIVATE_CHAT_ONLY"] = "1"
+from pilot_ingress import create_app  # noqa: E402
 
-from app.main import app  # noqa: E402  real FastAPI instance (Vercel detection)
-from pilot_ingress import PilotIngress  # noqa: E402
-from pilot_web_scope import PilotWebScope  # noqa: E402
-
-app.add_middleware(PilotWebScope)
-app.add_middleware(
-    PilotIngress,
-    owner=os.getenv("A30_PILOT_TELEGRAM_OWNER_ID", ""),
-    secret=os.getenv("TELEGRAM_WEBHOOK_SECRET", ""),
-)
+app = create_app()

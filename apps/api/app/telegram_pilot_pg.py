@@ -9,6 +9,7 @@ import re
 
 from app.db import db_session
 from app.deps import ApiError
+from app.observability import log_event
 
 _CAP = 2048
 
@@ -84,7 +85,10 @@ def transition(update, slug: str, operation: str) -> str:
                     return "missing"
                 total = conn.execute("SELECT count(*) AS n FROM telegram_pilot_receipts WHERE tenant_id = ?", (tenant_id,)).fetchone()
                 if total["n"] >= _CAP:
+                    log_event("telegram.pilot_receipt_capacity", state="full", remaining=0)
                     raise _unavailable()
+                if total["n"] == _CAP * 9 // 10:
+                    log_event("telegram.pilot_receipt_capacity", state="near_limit", remaining=_CAP - total["n"] - 1)
                 conn.execute("INSERT INTO telegram_pilot_receipts (tenant_id, receipt_key, body_digest, phase) VALUES (?, ?, ?, 'pending')",
                              (tenant_id, key, digest))
                 return "pending"

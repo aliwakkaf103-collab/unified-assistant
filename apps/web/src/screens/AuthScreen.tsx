@@ -1,6 +1,6 @@
 import { WakingHint } from "../components/WakingHint";
 import { slugWithFallback, toWorkspaceSlug } from "./workspaceSlug";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { beginGoogleNonce, googleStartPath, takeGoogleNonce } from "./googleNonce";
 import { apiFetch, ApiClientError, type AuthTokenSet } from "../api/client";
 import { Button, Card, StateBanner } from "../components/ui";
@@ -8,7 +8,7 @@ import { SkipLink } from "../components/SkipLink";
 import { LangToggleLabel } from "../components/LangToggleLabel";
 import { useI18n } from "../i18n/I18nContext";
 import { isGoogleAuthorizationUrl } from "./safeNav";
-import { subscribeRexPasswordSetup, takeRexPasswordSetupToken } from "./rexPasswordSetupHandoff";
+import { dismissRexPasswordSetup, getRexPasswordSetupState, subscribeRexPasswordSetup, peekRexPasswordSetupToken } from "./rexPasswordSetupHandoff";
 
 const rexPrivatePilot = import.meta.env.VITE_REX_PRIVATE_PILOT === "1";
 
@@ -56,26 +56,29 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const submitting = useRef(false);
   const [expiredDismissed, setExpiredDismissed] = useState(false);
 
   useEffect(() => {
     if (!rexPrivatePilot) return;
     function openSetup() {
-      const token = takeRexPasswordSetupToken();
-      if (!token) return;
+      const state = getRexPasswordSetupState();
+      if (state.kind === "none") return;
+      const token = peekRexPasswordSetupToken();
+      if (state.kind === "valid" && !token) return;
       setPassword("");
       setResetPassword("");
       setConfirmResetPassword("");
-      setError(null);
+      setError(state.kind === "invalid" ? t("authResetTokenInvalid") : null);
       setSuccess(null);
       setExpiredDismissed(true);
       setResetToken(token);
-      setMode("reset");
+      setMode(token ? "reset" : "login");
     }
     const unsubscribe = subscribeRexPasswordSetup(openSetup);
     openSetup();
     return unsubscribe;
-  }, []);
+  }, [t]);
 
   // Body flag for the stylesheet (replaces body:has(.login-card), unsupported before Chrome 105).
   useEffect(() => {
@@ -148,6 +151,10 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    const revision = getRexPasswordSetupState().revision;
+    const isCurrent = () => !rexPrivatePilot || getRexPasswordSetupState().revision === revision;
     setLoading(true);
     setError(null);
     setSuccess(null);
@@ -194,6 +201,8 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
             password_confirmation: confirmResetPassword,
           }),
         });
+        if (!isCurrent()) return;
+        if (rexPrivatePilot) dismissRexPasswordSetup();
         setResetToken("");
         setResetPassword("");
         setConfirmResetPassword("");
@@ -207,6 +216,7 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
         setSuccess(t("authResetSent"));
       }
     } catch (err) {
+      if (!isCurrent()) return;
       if (err instanceof ApiClientError) {
         setError(
           err.code === "ACCESS_LOCKED"
@@ -225,6 +235,7 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
         setError(t("offlineRetry"));
       }
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   }
@@ -371,7 +382,7 @@ export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuth
           )}
 
           {(!rexPrivatePilot || mode === "reset") && <div style={{ display: "flex", justifyContent: "space-between", marginTop: 14, fontSize: 13 }}>
-            <button type="button" className="nav-item" style={{ width: "auto", padding: 4 }} onClick={() => { setError(null); setSuccess(null); setExpiredDismissed(true); setMode(mode === "login" ? "register" : "login"); }}>
+            <button type="button" className="nav-item" style={{ width: "auto", padding: 4 }} onClick={() => { if (rexPrivatePilot) { dismissRexPasswordSetup(); setResetToken(""); setResetPassword(""); setConfirmResetPassword(""); } setError(null); setSuccess(null); setExpiredDismissed(true); setMode(mode === "login" ? "register" : "login"); }}>
               {mode === "login" ? t("authRegisterTitle") : t("authLoginTitle")}
             </button>
             {!rexPrivatePilot && mode !== "reset" && (

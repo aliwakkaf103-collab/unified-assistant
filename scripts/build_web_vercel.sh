@@ -2,4 +2,4 @@
 set -euo pipefail
 cd apps/web
 npm ci --no-audit --no-fund
-npm run build
+VITE_REX_PRIVATE_PILOT=1 npm run build

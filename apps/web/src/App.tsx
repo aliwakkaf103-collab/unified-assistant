@@ -1,14 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SESSION_EXPIRED_EVENT } from "./api/sessionExpiry";
 import { bootTimeoutSignal, isAbortError } from "./api/bootTimeout";
 import { BootRetry } from "./components/BootRetry";
 import { WakingHint } from "./components/WakingHint";
 import { apiFetch, apiFetchMe, primeMeCache, ApiList, friendlyError, ApiClientError, clearSessionHint, hasSessionHint } from "./api/client";
-import { StateBanner, Button } from "./components/ui";
+import { StateBanner, Button, Card } from "./components/ui";
 import { ChunkBoundary } from "./components/lazy";
 import { BottomTabBar, PageHeader, ScreenId, SidebarNav, Topbar } from "./components/chrome";
 import { I18nProvider, useI18n } from "./i18n/I18nContext";
 import { AuthScreen } from "./screens/AuthScreen";
+import { dismissRexPasswordSetup, getRexPasswordSetupState, subscribeRexPasswordSetup } from "./screens/rexPasswordSetupHandoff";
 import { probeWithShellDeadline } from "./api/bootShell";
 import { localizeDigitsText } from "./screens/digits";
 
@@ -46,6 +47,8 @@ const SocSecurityScreen = React.lazy(() => import("./screens/SocSecurityScreen")
 const AdminSecurityPanels = React.lazy(() => import("./admin/security").then((m) => ({ default: m.AdminSecurityPanels })));
 
 function DashboardApp() {
+  const setup = useSyncExternalStore(subscribeRexPasswordSetup, getRexPasswordSetupState);
+  const [setupSignOut, setSetupSignOut] = useState<"idle" | "busy" | "error">("idle");
   const { t, lang } = useI18n();
   useViewportHeightVars();
   const [authenticated, setAuthenticated] = useState(false);
@@ -363,6 +366,32 @@ function DashboardApp() {
         </div>
       </div>
     );
+  }
+
+  if (authenticated && import.meta.env.VITE_REX_PRIVATE_PILOT === "1" && setup.kind === "valid") {
+    return <main className="main-content" id="main-content" tabIndex={-1} style={{ minHeight: "calc(var(--vh, 1vh) * 100)", display: "grid", placeItems: "center", padding: 24 }}>
+      <div style={{ width: "100%", maxWidth: 440 }}><Card className="login-card">
+      <h1>{t("authResetTitle")}</h1>
+      <p>{lang === "ar" ? "في جلسة مفتوحة. سجّل خروجك أول إذا بدك تكمل إعداد كلمة السر." : "This tab is signed in. Sign out first to continue password setup."}</p>
+      {setupSignOut === "error" && <StateBanner tone="error" message={t("offlineRetry")} />}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      <Button disabled={setupSignOut === "busy"} onClick={async () => {
+        setSetupSignOut("busy");
+        try {
+          await apiFetch("/auth/logout", { method: "POST" });
+          setDraftScope("");
+          resetAnalytics();
+          setMe(null);
+          setAuthenticated(false);
+          setSetupSignOut("idle");
+        } catch { setSetupSignOut("error"); }
+      }}>{t("logout")}</Button>
+      <Button disabled={setupSignOut === "busy"} onClick={() => { dismissRexPasswordSetup(); setSetupSignOut("idle"); }}>
+        {lang === "ar" ? "رجوع للمحادثة" : "Back to chat"}
+      </Button>
+      </div>
+      </Card></div>
+    </main>;
   }
 
   if (!authenticated && bootFailed) return <BootRetry onRetry={() => window.location.reload()} />;

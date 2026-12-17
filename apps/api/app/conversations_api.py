@@ -532,8 +532,9 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
     from app.intent_router import classify
     from app.observability import log_event as log_intent_event
 
+    private_pilot = rex_pilot_limits.private_chat_only()
     log_intent_event("chat.intent", surface="shared", intent=classify(latest_user_message))
-    if user_id:
+    if user_id and not private_pilot:
         try:
             task_reply = _task_status_reply(conn, tenant_id, user_id, latest_user_message)
         except Exception:
@@ -561,7 +562,9 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
             telegram_configured = bool(os.getenv("TELEGRAM_BOT_TOKEN", "").strip() and os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip())
             small = _get_smalltalk().try_handle_sync(
                 _rotation_key(conversation_id), latest_user_message,
-                capabilities=capability_answer(telegram_configured=telegram_configured, model_configured=model_configured),
+                capabilities=("هالنسخة للمحادثة النصّية فقط، بدون أدوات أو تنبيهات أو بحث مباشر." if ar
+                              else "This pilot supports text chat only, without tools, alerts, or live search.")
+                if private_pilot else capability_answer(telegram_configured=telegram_configured, model_configured=model_configured),
             )
         except Exception:
             small = None  # smalltalk is a nicety; it must never break chat
@@ -575,7 +578,7 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
         try:
             from helpers import dispatch as _helpers
 
-            helper_out = _helpers.answer(_rotation_key(conversation_id), latest_user_message)
+            helper_out = None if private_pilot else _helpers.answer(_rotation_key(conversation_id), latest_user_message)
         except Exception:
             helper_out = None  # helpers must never break chat
         if helper_out:
@@ -588,7 +591,7 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
         try:
             from app.unified_reminders import try_answer as _rem_try
 
-            rem = None if rex_pilot_limits.private_chat_only() else _rem_try(conn, tenant_id, conversation_id, user_id, latest_user_message)
+            rem = None if private_pilot else _rem_try(conn, tenant_id, conversation_id, user_id, latest_user_message)
         except Exception:
             rem = None  # reminders must never break chat
         if rem:
@@ -600,7 +603,7 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
         try:
             from app.unified_notes import try_answer as _notes_try
 
-            note_out = _notes_try(conn, tenant_id, conversation_id, user_id, latest_user_message)
+            note_out = None if private_pilot else _notes_try(conn, tenant_id, conversation_id, user_id, latest_user_message)
         except Exception:
             note_out = None  # notes must never break chat
         if note_out:
@@ -612,7 +615,7 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
         try:
             from app.unified_brief import try_answer as _brief_try
 
-            brief_out = _brief_try(conn, tenant_id, conversation_id, user_id, latest_user_message)
+            brief_out = None if private_pilot else _brief_try(conn, tenant_id, conversation_id, user_id, latest_user_message)
         except Exception:
             brief_out = None  # briefs must never break chat
         if brief_out:
@@ -623,7 +626,7 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
         # Deterministic quick answers before any model call (same layer telegram uses).
         from app import quick_answers
 
-        quick = quick_answers.answer(latest_user_message, enable_provider_lookups=verified_source_reply.lookups_enabled(), provider_allowlist=verified_source_reply.provider_allowlist())
+        quick = quick_answers.answer(latest_user_message, enable_provider_lookups=not private_pilot and verified_source_reply.lookups_enabled(), provider_allowlist=verified_source_reply.provider_allowlist())
         if quick:
             from app.observability import log_event
             from app.telegram_channel import localize_reply
@@ -636,7 +639,7 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
             return localize_reply(quick, ar), sources
         # Search-then-synthesize: fact questions and explicit search asks try live
         # search first; any failure falls through to the model below.
-        if answer_quality.wants_lookup(latest_user_message) or answer_quality.wants_web_search(latest_user_message):
+        if not private_pilot and (answer_quality.wants_lookup(latest_user_message) or answer_quality.wants_web_search(latest_user_message)):
             from app import live_tools
             from app.observability import log_event
 
@@ -661,6 +664,8 @@ def _generate_chat_reply(conn: Any, tenant_id: str, conversation_id: str, user_i
     is_owner, user_name = _persona_for_user(conn, user_id)
     owner_label = answer_quality.owner_label(is_owner, user_name)
     system_prompt = _chat_system_prompt(is_owner, user_name)
+    if private_pilot:
+        system_prompt += "\nRex is a text-only pilot. You cannot browse, schedule, or run tools. Do not claim you performed or verified any external action. If the user needs current evidence, say you cannot verify it here and ask for the source text."
     # Reply-language hint from the ported Korona language layer: English in ->
     # English out, Arabizi in -> Arabic script out, formal Arabic -> simple Syrian.
     try:
@@ -1020,8 +1025,9 @@ def _shared_post_message(request, conversation_id, body, ctx, *, draft_direct=Tr
         seq = int(seq_row["max_seq"]) + 1
         msg_id = str(uuid4())
         now = utc_now()
+        private_pilot = rex_pilot_limits.private_chat_only()
         pilot_notice = rex_pilot_limits.reply_for_unavailable_action(body.content)
-        draft_preview = None if pilot_notice else gmail_draft_chat.prepare_chat_preview(
+        draft_preview = None if private_pilot or pilot_notice else gmail_draft_chat.prepare_chat_preview(
             conn, request, ctx, conversation_id, msg_id, body.content,
             direct_owner_text=draft_direct, linked_chat=draft_link, has_attachments=bool(body.attachments),
         )
@@ -1038,7 +1044,7 @@ def _shared_post_message(request, conversation_id, body, ctx, *, draft_direct=Tr
         # message so the client's reload after send shows it immediately.
         reply_failed = False
         try:
-            browser_reply = None if draft_preview or pilot_notice else public_browser_fixture.reply(
+            browser_reply = None if private_pilot or draft_preview or pilot_notice else public_browser_fixture.reply(
                 request,ctx,conn,conversation_id,body.content,direct=draft_direct,linked_chat=draft_link,
                 has_attachments=bool(body.attachments))
             if pilot_notice:
