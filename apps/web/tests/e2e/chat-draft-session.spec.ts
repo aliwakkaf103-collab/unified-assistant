@@ -1138,7 +1138,12 @@ test("an open second tab sees the new recovery notice without reload and dismiss
 for (const background of [false, true]) {
   test(`a later copy-review read refusal stays explicit ${background ? "and recovers on a background scan" : "until manual retry"}`, async ({ page, context }) => {
     const a = await openSyntheticChats(page);
-    let created = 0, posted = 0;
+    let created = 0;
+    const posted: string[] = [];
+    const watchPosts = (tab: typeof page) => tab.route("**/api/v1/conversations/*/messages*", (route) => {
+      if (route.request().method() === "POST") posted.push(new URL(route.request().url()).pathname);
+      return route.fallback();
+    });
     const restoredText = "Older text exists only in its saved attempt record";
     const scanWarning = "We couldn't check all saved chat attempts. If a previous send was interrupted, check the chat before trying again.";
     await page.addInitScript(() => {
@@ -1159,19 +1164,21 @@ for (const background of [false, true]) {
     });
     await page.route("**/api/v1/conversations", (route) => route.request().method() === "POST"
       ? route.fulfill({ status: 201, json: { data: { id: `scan-review-${++created}` } } }) : route.fallback());
-    await page.route("**/api/v1/conversations/scan-review-*/messages*", (route) => {
-      if (route.request().method() === "POST") posted++;
-      return route.fallback();
-    });
+    await watchPosts(page);
+    const fixtureRecords = () => page.evaluate(() => Object.keys(localStorage).filter((key) =>
+      /^a30_conv_draft_u_u1_new\|recovery\|p1\|scan-review-[12]$/.test(key)).length);
+    // Compare every record for this account, including draft/clear rows and the
+    // recovery pointers. Named properties let the test see bytes even when
+    // the app's getItem is deliberately faulted.
     const stored = () => page.evaluate(() => Object.keys(localStorage).filter((key) =>
-      /^a30_conv_draft_u_u1_new\|recovery\|p1\|scan-review-[12]$/.test(key)).sort().map((key) => localStorage.getItem(key)));
+      key.startsWith("a30_conv_draft_u_u1_")).sort().map((key) => [key, localStorage[key] ?? null]));
     await a.start();
     await a.composer.fill(restoredText);
     await a.send();
     await expect(page.getByText("An empty chat was created, but no message was sent.", { exact: true })).toBeVisible();
     await a.composer.fill("Latest readable original and second attempt");
     await a.send();
-    await expect.poll(async () => (await stored()).length).toBe(2);
+    await expect.poll(fixtureRecords).toBe(2);
     const before = await stored();
     await page.reload();
     const attempts = page.getByRole("list", { name: "Chat attempts to review" });
@@ -1180,6 +1187,48 @@ for (const background of [false, true]) {
     await expect(older).toBeVisible();
     await expect(newer).toBeVisible();
     await older.click();
+    // Begin instrumentation before the first attempted copy review, rather
+    // than after the warning is already rendered or after the peer event.
+    await page.evaluate(({ warningText, savedText, id }) => {
+      const state = { writes: 0, deletes: 0, inconsistent: false, selectionChanged: false, incompleteFrames: 0, recoveredFrames: 0 };
+      const instrumented = window as typeof window & { fixtureRecoveryRender?: typeof state };
+      instrumented.fixtureRecoveryRender = state;
+      const write = Storage.prototype.setItem, remove = Storage.prototype.removeItem, clear = Storage.prototype.clear;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === localStorage) state.writes++;
+        write.call(this, key, value);
+      };
+      Storage.prototype.removeItem = function (key) {
+        if (this === localStorage) state.deletes++;
+        remove.call(this, key);
+      };
+      Storage.prototype.clear = function () {
+        if (this === localStorage) state.deletes++;
+        clear.call(this);
+      };
+      const main = document.querySelector("main")!;
+      const observer = new MutationObserver((mutations) => {
+        const selected = Array.from(main.querySelectorAll<HTMLElement>('[data-recovery-attempt][aria-pressed="true"]'));
+        const toggled = mutations.some((change) => change.type === "attributes" && change.oldValue === "true" &&
+          (change.target as HTMLElement).dataset.recoveryAttempt === id);
+        if (selected.length !== 1 || selected[0]?.dataset.recoveryAttempt !== id || toggled) state.selectionChanged = true;
+        const preview = main.querySelector(".draft-copy-review");
+        if (!preview) {
+          if (state.incompleteFrames || state.recoveredFrames) state.inconsistent = true;
+          return;
+        }
+        const hasWarning = main.textContent?.includes(warningText) === true;
+        const hasRetry = Array.from(main.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Check saved attempts");
+        const hasCopy = Array.from(preview.querySelectorAll("p")).some((p) => p.textContent === savedText);
+        // Both directions matter: do not remove either control too early, and
+        // do not display recovered text while either incomplete control lingers.
+        if (hasWarning !== !hasCopy || hasRetry !== !hasCopy) state.inconsistent = true;
+        if (hasCopy) state.recoveredFrames++;
+        else state.incompleteFrames++;
+      });
+      observer.observe(main, { childList: true, subtree: true, characterData: true, attributes: true,
+        attributeFilter: ["aria-pressed"], attributeOldValue: true });
+    }, { warningText: scanWarning, savedText: restoredText, id: "scan-review-1" });
     await page.evaluate(() => sessionStorage.setItem("blocked-scan-review", "1"));
     await page.getByRole("button", { name: "Review saved copies" }).click();
     const warning = page.getByText(scanWarning, { exact: true });
@@ -1192,64 +1241,41 @@ for (const background of [false, true]) {
     await expect(copies.getByText("Older text exists only in its saved attempt record", { exact: true })).toHaveCount(0);
     await expect(copies.getByText("Latest readable original and second attempt", { exact: true })).toBeVisible();
     await page.evaluate(() => sessionStorage.removeItem("blocked-scan-review"));
+    let expected = before;
     if (background) {
       const peer = await context.newPage();
       const peerChat = await openSyntheticChats(peer);
-      await peer.route("**/api/v1/conversations/*/messages*", (route) => {
-        if (route.request().method() === "POST") posted++;
-        return route.fallback();
-      });
+      await watchPosts(peer);
       await peerChat.start();
       await expect(peer.getByRole("combobox", { name: "Active Project" })).toHaveValue("p1");
-      await page.evaluate(({ warningText, savedText }) => {
-        const state = { writes: 0, deletes: 0, clearedTooEarly: false, scansWithText: 0 };
-        const instrumented = window as typeof window & { fixtureRecoveryRender?: typeof state };
-        instrumented.fixtureRecoveryRender = state;
-        const write = Storage.prototype.setItem, remove = Storage.prototype.removeItem, clear = Storage.prototype.clear;
-        Storage.prototype.setItem = function (key, value) {
-          if (this === localStorage) state.writes++;
-          write.call(this, key, value);
-        };
-        Storage.prototype.removeItem = function (key) {
-          if (this === localStorage) state.deletes++;
-          remove.call(this, key);
-        };
-        Storage.prototype.clear = function () {
-          if (this === localStorage) state.deletes++;
-          clear.call(this);
-        };
-        const observer = new MutationObserver(() => {
-          const hasWarning = document.querySelector("main")?.textContent?.includes(warningText);
-          const hasRetry = Array.from(document.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Check saved attempts");
-          const hasCopy = Array.from(document.querySelectorAll(".draft-copy-review p")).some((p) => p.textContent === savedText);
-          if ((!hasWarning || !hasRetry) && !hasCopy) state.clearedTooEarly = true;
-          if (hasCopy) state.scansWithText++;
-        });
-        observer.observe(document.querySelector("main")!, { childList: true, subtree: true, characterData: true });
-      }, { warningText: scanWarning, savedText: restoredText });
-      await peer.evaluate(() => {
+      const newRecord = await peer.evaluate(() => {
         const prefix = "a30_conv_draft_u_u1_new|recovery|p1|";
         const previous = localStorage.getItem(`${prefix}scan-review-2`);
         if (!previous) throw new Error("Missing second synthetic attempt");
-        localStorage.setItem(`${prefix}scan-review-background`, JSON.stringify({ ...JSON.parse(previous), id: "scan-review-background", reason: "sourceChanged" }));
+        const key = `${prefix}scan-review-background`;
+        const value = JSON.stringify({ ...JSON.parse(previous), id: "scan-review-background", reason: "sourceChanged" });
+        localStorage.setItem(key, value);
+        return [key, value];
       });
+      expected = [...before, newRecord].sort(([left], [right]) => left! < right! ? -1 : left! > right! ? 1 : 0);
       await expect(attempts.locator('[data-recovery-attempt="scan-review-background"]')).toBeVisible();
       await expect(copies.getByText(restoredText, { exact: true })).toBeVisible();
       await expect(warning).toHaveCount(0);
       await expect(retry).toHaveCount(0);
       await expect(attempts.locator('[data-recovery-attempt="scan-review-1"]')).toHaveAttribute("aria-pressed", "true");
-      const metrics = await page.evaluate(() => (window as typeof window & {
-        fixtureRecoveryRender?: { writes: number; deletes: number; clearedTooEarly: boolean; scansWithText: number };
-      }).fixtureRecoveryRender);
-      expect(metrics).toMatchObject({ writes: 0, deletes: 0, clearedTooEarly: false });
-      expect(metrics!.scansWithText).toBeGreaterThan(0);
     } else {
       await retry.click();
       await expect(warning).toHaveCount(0);
       await expect(copies.getByText(restoredText, { exact: true })).toBeVisible();
     }
-    expect(await stored()).toEqual(before);
-    expect(posted).toBe(0);
+    const metrics = await page.evaluate(() => (window as typeof window & {
+      fixtureRecoveryRender?: { writes: number; deletes: number; inconsistent: boolean; selectionChanged: boolean; incompleteFrames: number; recoveredFrames: number };
+    }).fixtureRecoveryRender);
+    expect(metrics).toMatchObject({ writes: 0, deletes: 0, inconsistent: false, selectionChanged: false });
+    expect(metrics!.incompleteFrames).toBeGreaterThan(0);
+    expect(metrics!.recoveredFrames).toBeGreaterThan(0);
+    expect(await stored()).toEqual(expected);
+    expect(posted).toEqual([]);
   });
 }
 
