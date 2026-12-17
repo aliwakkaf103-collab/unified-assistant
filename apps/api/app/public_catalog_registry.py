@@ -187,6 +187,7 @@ _ENTRIES=(
     ('montevideo-cultural-spaces-catalog', 'app.catalog_ordinary69', 'montevideo_cultural_spaces_catalog', 'Uruguay Open Data Catalog'),
     ('chile-digital-library-reference', 'app.catalog_ordinary69', 'chile_digital_library_reference', 'Chile National Cultural Heritage Service'),
     ('cartagena-museum-network-catalog', 'app.catalog_ordinary69', 'cartagena_museum_network_catalog', 'Colombia National Open Data Portal'),
+    ('finto-yso-libraries-reference', 'app.catalog_ordinary70', 'finto_libraries_reference', 'National Library of Finland Finto'),
 )
 ROUTES=tuple((slug,LazyLookup(module,attr),label) for slug,module,attr,label in _ENTRIES)
 if len(ROUTES)!=len({route[0] for route in ROUTES}):

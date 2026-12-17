@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import httpx
 
 _PATHS = {
+    'api.finto.fi': r'/rest/v1/yso/data',
     'catalogodatos.gub.uy': r'/api/3/action/package_show',
     'www.patrimoniocultural.gob.cl': r'/servicios/accede-la-biblioteca-publica-digital',
     'www.datos.gov.co': r'/api/views/t4gn-wpiq',
@@ -253,6 +254,7 @@ _PATHS = {
 # These public metadata endpoints accept arbitrary query parameters upstream.
 # This build permits only the exact reviewed records, not general search or user text.
 _FIXED_QUERY = {
+    ('api.finto.fi', '/rest/v1/yso/data'):{'uri':'http://www.yso.fi/onto/yso/p2787','format':'application/ld+json'},
     ('catalogodatos.gub.uy','/api/3/action/package_show'):{'id':'intendencia-montevideo-espacios-culturales'},
     ('data.gov.ie','/api/3/action/package_show'):{'id':'dublin-city-libraries'},
     ('opendata-ajuntament.barcelona.cat','/data/api/3/action/package_show'):{'id':'dades-museus-exposicions'},
